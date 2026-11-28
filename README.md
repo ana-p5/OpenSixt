@@ -1,51 +1,189 @@
-# OpenSixt — SIXT Sixth Sense (HarmonyOS)
+# OpenSixt — SIXT Sixth Sense (HarmonyOS NEXT)
 
-HarmonyOS app (API 20+, targets 6.1.0(23)) for the team's "SIXT Sixth Sense" trip assistant. The app talks to the team backend through the `v1` API contract; shared types live in `entry/src/main/ets/common/Types.ets`.
+**SIXT Sixth Sense** is a native HarmonyOS NEXT ArkTS application targeting **API 23 (`6.1.0(23)`, API 20+ compatible)** that turns scattered on-device trip clues into an instant, privacy-preserving SIXT car booking, voice-driven Co-Pilot, and proactive self-healing rental assistant.
 
-## Setup
+- **Lead challenge theme:** **Intelligence** (paired with **Unification** across HarmonyOS widgets, Live View, Knock-to-Share, and distributed continuation)
+- **Target platform:** HarmonyOS NEXT (`runtimeOS: HarmonyOS`, `compatibleSdkVersion` / `targetSdkVersion`: `6.1.0(23)`)
+- **Backend contract:** `v1` flat strict-ArkTS DTOs defined in [api_contract.md](api_contract.md) and mirrored verbatim in `entry/src/main/ets/common/Types.ets`
 
-1. Backend config (local only, git-ignored):
-   ```bash
-   cp entry/src/main/resources/rawfile/backend.example.json entry/src/main/resources/rawfile/backend.json
-   ```
-   - `base_url`: backend base URL (e.g. the current tunnel URL; never commit it)
-   - `demo_session_id`: optional session to show before the app has staged one
-   - `use_mock`: `true` renders a local **MOCK** trip (labelled "MOCK DATA" on the widget) instead of calling the backend
-   - `fast_mock` (optional, default `true`): sent with `POST /v1/sense`; `false` uses the live SIXT Stage MCP
-   - The backend URL and `fast_mock` can also be changed at runtime in the app's test panel (stored on the device, no rebuild), e.g. when the cloudflared tunnel URL changes.
-2. Build and install:
-   ```bash
-   devecocli build
-   devecocli run --skip-build --module entry --device <serial>
-   ```
-   If `ohpm install` times out, the network may be blocking IPv6: prefix the build with `NODE_OPTIONS=--dns-result-order=ipv4first`.
+---
 
-## OS surfaces (Person 3) — `entry/src/main/ets/widgets/`
+## Architecture
 
-| Surface | Kit | Files | Data |
-|---|---|---|---|
-| **SIXT One Tap** 2×2 widget | FormKit | `pages/OneTapCard.ets`, `SearchRequestProvider.ets` | whole trip from the home screen: Find my car → Searching (AI stages, `POST /v1/sense`) → Success! [Confirm] (`POST /v1/confirm`) → Booked [Start ride] → On the road [End ride] → Ride is over → Find my car. Start/End ride are simulated on the device (backend has no unlock/ride endpoint). Card tap opens the app (`screen=booking`, `session_id`) |
-| **SIXT Trip** 2×4 widget | FormKit | `pages/WidgetCard.ets` | `widget_card` + Confirm / Swap |
-| **SIXT Status** 2×2 widget | FormKit | `pages/CompactCard.ets` | badge, car, pickup countdown / bay |
-| **SIXT Trip Dashboard** 4×4 widget | FormKit | `pages/DashboardCard.ets` | + `world` weather/route, add-ons, Open Co-Pilot |
-| **SIXT Key** interactive 2×2 widget | FormKit LiveForm (API 20) | `pages/KeyCard.ets`, `liveform/*` | tap or Confirm → car drives out of the card frame |
-| **Live View** capsule + lock-screen card | LiveViewKit | `LiveViewService.ets`, `WidgetController.syncLiveView` | follows the whole trip: Searching → staged/confirmed (`live_view`) → on the road (time left until `return_at`) → self-healed (`alert_banner`) → Ride over / Cancelled |
+```mermaid
+flowchart TD
+    subgraph Device["On-Device HarmonyOS NEXT App (Strict ArkTS · API 23 / 20+)"]
+        subgraph Context["On-Device Context & Privacy Firewall"]
+            CAL["CalendarService — @kit.CalendarKit"]
+            OCR["MediaVisionService — @kit.MediaLibraryKit + @kit.CoreVisionKit"]
+            LOC["LocationService — @kit.LocationKit GPS + MUC Geofence"]
+            SHR["ShareService — @kit.ShareKit Want + Knock-to-Share"]
+            MEM["AgentMemoryService — 3rd-Party AI Memories"]
+            FW["PrivacyFirewall — Local PII Scrub · Clutter Filter · 0 Photos Sent"]
+            CAL --> FW
+            OCR --> FW
+            LOC --> FW
+            SHR --> FW
+            MEM --> FW
+        end
 
-- One Tap: the search runs in `SixthSenseFormAbility` (`WidgetController.startSearch`); the request comes from `SearchRequestProvider.build()` — Person 2 replaces its body with the PrivacyFirewall request. Opening the app from a widget or Live View sets AppStorage `widgetScreen`, `widgetSessionId`, `widgetLaunchSeq` (`WidgetLaunch.ets`) for the app UI to route on.
-- All widgets are served by `SixthSenseFormAbility` and refresh from `GET /v1/trip/{session_id}` (on add, every 30 min, after actions).
-- Actions: Confirm → `POST /v1/confirm`; Swap → `POST /v1/copilot` (`swap_offer_id`); taps open the app (`screen` param: `copilot` / `cockpit`).
-- The car image is downloaded and passed as a `memory://` form image (widgets cannot load network images); fallback is a bundled SIXT car SVG.
-- App integration (Person 4): `WidgetUpdater.pushTripToWidget(ctx, trip)` on every `TripState` change and `LiveViewService.startOrUpdateLiveView(ctx, trip.live_view)` (app must be in the foreground to start a Live View).
-- The Live View state is shared between the app and widget processes via preferences, so either can update it; it is synced after every widget update.
-- Live View has no car-rental scenario; it uses `PICK_UP`. Release use needs AGC approval (mainland China only); it works locally for development.
-- The interactive widget animation only runs on devices that support it (others return error 801 and keep the normal widget).
-- `pages/SixtHomePage.ets` is the start screen (SIXT one-tap trip planner with on-device needs extraction); `pages/Index.ets` (`SurfacesTestPanel`) is reachable via Settings → Widgets & Live View panel (backend URL + `fast_mock` toggle, and buttons for sense → swap → confirm → heal → two-step cancel against the team backend, each pushing the result to all widgets and the Live View).
+        subgraph AI["On-Device AI & Planning"]
+            LLM["LocalNeedsService — @kit.DataAugmentationKit localChatModel + Rule Fallback"]
+            PLAN["TripPlanner — Needs-Only SenseRequest + ArkData Cache"]
+            FW --> LLM --> PLAN
+        end
 
-## Open backend gaps (for Person 1)
+        subgraph UI["Flagship HUD & Voice Co-Pilot"]
+            HOME["SixtHomePage + CockpitSection + CarBrowseSheet"]
+            VOICE["VoiceCoPilotService + VoiceCopilotBar — @kit.CoreSpeechKit ASR + TTS"]
+            CONT["ContinuationService + EntryAbility.onContinue — Distributed Handoff"]
+            PLAN --> HOME
+            VOICE <--> HOME
+            CONT <--> HOME
+        end
 
-- No endpoint to unlock the car / start or end the ride: `digital_key.locked` never changes and `status` has no `active`/`completed`. The widgets simulate Start ride / End ride on the device; a `POST /v1/key` or ride-status field would make it real.
-- Car image URLs (`vehicle.image_url` / `widget_card.car_image_url`) return HTTP 404.
+        subgraph Watchdog["Proactive Trip Watchdog & Self-Heal"]
+            WATCH["TripWatchService + TripWatchWorkAbility — @kit.BackgroundTasksKit WorkScheduler + Open-Meteo"]
+            ALERT["HealAlertService — NotificationKit · SensorServiceKit · CoreSpeechKit · TelephonyKit"]
+            WATCH --> ALERT
+            ALERT --> CAL
+        end
 
-## Development platform issues
+        subgraph Surfaces["OS Surfaces (:form & System UI)"]
+            WIG["SixthSenseFormAbility & WidgetController — @kit.FormKit 5 Widgets + API 20 LiveForm"]
+            LV["LiveViewService — @kit.LiveViewKit Capsule & Lock Screen"]
+            HOME --> WIG
+            ALERT --> WIG
+            WIG --> LV
+        end
+    end
 
-- `ohpm install` timed out over IPv6 on the venue network; worked with `NODE_OPTIONS=--dns-result-order=ipv4first`.
+    API["TripApi (v1 REST Client) — @kit.NetworkKit"]
+    BE["Team Backend (/v1/*) — SIXT Stage MCP Steps 1-10 + OSRM + Open-Meteo"]
+
+    PLAN --> API
+    HOME --> API
+    WATCH --> API
+    WIG --> API
+    API <--> BE
+```
+
+### Repository File Map
+
+| Area | Path | Responsibility |
+| --- | --- | --- |
+| **API & Config** | `entry/src/main/ets/common/Types.ets`, `TripApi.ets`, `BackendConfig.ets` | Strict-ArkTS `v1` DTOs, HTTP client for all 7 endpoints + `/v1/health`, runtime/rawfile backend config |
+| **Entry & Handoff** | `entry/src/main/ets/entryability/EntryAbility.ets`, `services/ContinuationService.ets` | Ability lifecycle, Share Want intake, Widget launch routing, distributed `onContinue` handoff |
+| **Main UI & HUD** | `entry/src/main/ets/pages/SixtHomePage.ets`, `components/*`, `pages/Index.ets`, `pages/DevServicesPage.ets` | Flagship one-tap planner, Voice Co-Pilot bar, confirmed In-Car Cockpit, direct Fleet Browse, developer & surfaces panels |
+| **On-Device Context** | `entry/src/main/ets/services/CalendarService.ets`, `MediaVisionService.ets`, `LocationService.ets`, `ShareService.ets`, `AgentMemoryService.ets`, `PrivacyFirewall.ets`, `PermissionService.ets` | Native kit readers, local OCR, GPS + MUC airport geofence, Knock-to-Share, local PII redaction (0 photos uploaded) |
+| **On-Device AI** | `entry/src/main/ets/services/LocalNeedsService.ets`, `TripPlanner.ets`, `DemoDataService.ets`, `DemoFixtures.ets` | `DataAugmentationKit` `localChatModel` + transparent EN/DE keyword rules, cross-process cached needs, fictional demo data seeding |
+| **Voice Co-Pilot** | `entry/src/main/ets/services/VoiceCoPilotService.ets` | On-device `@kit.CoreSpeechKit` `speechRecognizer` (ASR) + `textToSpeech` (TTS) with graceful emulator fallback |
+| **Proactive Self-Heal** | `entry/src/main/ets/services/TripWatchService.ets`, `HealAlertService.ets`, `workscheduler/TripWatchWorkAbility.ets` | `@kit.BackgroundTasksKit` WorkScheduler (20 min OS cycle) + foreground poll, live Open-Meteo weather, Calendar flight-shift watch, Notification/Haptics/TTS/Dialer alert suite |
+| **OS Surfaces** | `entry/src/main/ets/widgets/SixthSenseFormAbility.ets`, `WidgetController.ets`, `WidgetUpdater.ets`, `SearchRequestProvider.ets`, `LiveViewService.ets`, `pages/*`, `liveform/*` | 5 FormKit home-screen widgets (One Tap 2×2, Trip 2×4, Status 2×2, Dashboard 4×4, API 20 Interactive Key 2×2) and LiveViewKit status-bar capsule / lock-screen progress card |
+| **Tests** | `entry/src/test/LocalUnit.test.ets`, `entry/src/ohosTest/ets/test/Ability.test.ets` | Host-side Hypium pure-logic unit tests (`LocalUnit`) and on-device instrumented test target (`ohosTest`) |
+
+---
+
+## Real vs. Simulated Capabilities
+
+| Capability | Status | Implementation Details |
+| --- | --- | --- |
+| **Calendar read, writeback & in-place update** | **Real** | `@kit.CalendarKit` reads upcoming 14-day events, writes confirmed SIXT rentals, and updates existing events in place on Self-Heal (`updateEvent`). Clearly labeled demo fixture fallback if permission is denied or calendar is empty. |
+| **Photo selection & On-device OCR** | **Real** | `@kit.MediaLibraryKit` (`PhotoViewPicker`) + `@kit.CoreVisionKit` `textRecognition` runs strictly on-device; raw images never leave the phone (`photos: []`). Optional fictional demo images (`rawfile/demo/*.png`) can be written to gallery via Demo controls. |
+| **GPS, reverse geocoding & MUC geofence** | **Real** | `@kit.LocationKit` (`getCurrentLocation`, `getAddressesFromLocation`, GNSS geofence around Munich Airport). Falls back to labeled simulated Munich Airport coordinates when location permission/switch is off or on emulators. |
+| **Share receiver & Knock-to-Share** | **Real (with button fallback)** | `@kit.ShareKit` (`systemShare` incoming Wants + `harmonyShare` Knock-to-Share registration). Because emulators lack NFC/NearLink hardware, the Cockpit also exposes a one-tap **Add Co-Driver (`AD`)** button executing the same `POST /v1/copilot` call. |
+| **On-device AI needs extraction** | **Real + Rule Fallback** | `@kit.DataAugmentationKit` `localChatModel` checked via `canIUse('SystemCapability.DataAugmentation.LocalChatModel')`. Transparent EN/DE keyword rules run automatically on unsupported devices/emulators; UI labels **On-device AI** vs. **Rule-based**. |
+| **Voice Co-Pilot (ASR + TTS)** | **Real + Text/Chip Fallback** | `@kit.CoreSpeechKit` `speechRecognizer` (`ohos.permission.MICROPHONE`) + `textToSpeech`. Gracefully degrades on emulators without speech engines; Quick-Action chips and text input remain available at all times. |
+| **Proactive Watchdog & Self-Heal Alerts** | **Real (mixed triggers)** | Real `@kit.BackgroundTasksKit` `WorkScheduler` (20 min cycle), real keyless Open-Meteo live weather HTTP check, real `@kit.CalendarKit` flight-shift watch, and real `@kit.NotificationKit`, `@kit.SensorServiceKit` vibration, `@kit.CoreSpeechKit` TTS, and `@kit.TelephonyKit` dialer. Optional runtime Aviationstack flight key; manual **Simulate Flight Delay / Weather Alert** buttons are clearly labeled for stage demos. |
+| **Home-Screen Widgets (5 variants) & LiveForm** | **Real (with 801 fallback)** | `@kit.FormKit` (`SixthSenseFormAbility`) serves One Tap 2×2, Trip 2×4, Status 2×2, Dashboard 4×4, and API 20 Interactive Key 2×2 (`SixthSenseLiveFormAbility`). Emulators returning error `801` fall back to an in-card animation. |
+| **Live View capsule & lock-screen card** | **Real (debug)** | `@kit.LiveViewKit` tracks Searching → Staged → Confirmed → On the road → Self-Healed → Ride over using event `PICK_UP`. Works locally in development; production distribution requires AGC approval (mainland China). |
+| **Distributed App Continuation** | **Real** | `UIAbility.onContinue` (`continuable: true`) serializes `ContinuationPacket` (`session_id`, `active_screen`, `reservation_id`) and hydrates via `GET /v1/trip/{session_id}` on the receiving device. Requires two signed HarmonyOS devices to exercise end-to-end. |
+| **Third-party AI Agent Memories** | **Simulated demo preset + real user input** | `AgentMemoryService` accepts real text memories and provides a clearly labeled demo ChatGPT memory toggle (`SIMULATED`), scrubbed by `PrivacyFirewall` before leaving the device. |
+| **Digital Key lock/climate & One Tap Start/End Ride** | **Simulated** | The SIXT Stage backend has no vehicle telematics or ride-start/end endpoint; lock/climate controls (`SIMULATED TELEMETRY`) and widget Start/End Ride transitions are tracked locally on-device. |
+| **Backend fast mock & One Tap search progress** | **Simulated (labeled)** | `fast_mock: true` returns fast synthetic SIXT responses labeled **`MOCK DATA`** on UI and widgets; switching `fast_mock: false` calls the live SIXT Stage MCP. Rotating search stage labels on One Tap are a local timer animation while `POST /v1/sense` completes. |
+| **Vehicle images fallback** | **Fallback** | Some SIXT Stage CDN image URLs return HTTP 404; both app pages and widgets fall back cleanly to the bundled `$r('app.media.sixt_car')` illustration. |
+
+---
+
+## Backend `v1` API Contract
+
+The app communicates with the team backend (`entry/src/main/ets/common/TripApi.ets`) over 7 endpoints plus health check (full schemas in [api_contract.md](api_contract.md)):
+
+| Method & Path | Purpose |
+| --- | --- |
+| `GET /v1/health` | Backend liveness, live MCP, and LLM status check |
+| `POST /v1/sense` | Privacy-scrubbed on-device needs/signals → staged `TripState` (SIXT Stage MCP Steps 1–9) |
+| `POST /v1/copilot` | Voice/text refinement, Dream Upgrade swap, add-on (`SR`, `AD`, `CS`), protection, or mileage update |
+| `POST /v1/confirm` | Explicit Step-10 confirmation → `reservation_id`, `calendar_writeback`, `digital_key` |
+| `POST /v1/heal` | Proactive self-heal on `flight_delay`, `weather_alert`, `traffic_jam`, or `geofence_arrival` |
+| `POST /v1/cancel` | 2-step cancellation (`confirm: false` fee preview → `confirm: true` finalize) |
+| `GET /v1/trip/{session_id}` | Stateless trip hydration for FormKit widgets, Live View, and `onContinue` handoff |
+| `POST /v1/cars/search` *(alias `GET /v1/cars`)* | Direct REST fleet browsing & filtering without staging a session |
+
+---
+
+## Setup, Build, Lint, Test & Run
+
+### 1. Prerequisites
+- **DevEco Studio** with HarmonyOS SDK **`6.1.0(23)`** (API 23; targets API 20+ compatible platform).
+- Optional CLI: **`devecocli` 1.3.12** (installed via the hackathon toolchain setup).
+- Signing configuration created locally in DevEco Studio (**never commit** `.p12`, `.cer`, `.p7b`, `.csr`, or signing secrets).
+
+### 2. Configure the Backend URL (Local Only, Git-Ignored)
+
+Option A — bundled local config file (git-ignored):
+```bash
+cp entry/src/main/resources/rawfile/backend.example.json entry/src/main/resources/rawfile/backend.json
+```
+Edit `entry/src/main/resources/rawfile/backend.json`:
+```json
+{
+  "base_url": "https://<your-backend-host>",
+  "demo_session_id": "",
+  "use_mock": false,
+  "fast_mock": true
+}
+```
+- Set `"fast_mock": true` for `<50 ms` deterministic mock responses (labeled `MOCK DATA`).
+- Set `"fast_mock": false` to run against live **SIXT Stage MCP**.
+
+Option B — runtime override (no rebuild required):
+- Open the app → **Settings** (or **Widgets & Live View panel**) → enter the current backend URL (e.g., an active LAN IP or tunnel URL) and toggle `fast_mock`. Values persist in cross-process `ArkData` preferences (`sixt_backend`) and are immediately visible to both the main app and the `:form` widget extension.
+
+### 3. Build, Lint, Test & Install
+
+If `ohpm install` times out over IPv6 on restricted networks, prefix CLI commands with `NODE_OPTIONS=--dns-result-order=ipv4first`.
+
+```bash
+# Build HAP (using devecocli)
+NODE_OPTIONS=--dns-result-order=ipv4first devecocli build
+
+# Lint ArkTS sources
+devecocli check lint
+
+# Install and launch on a connected device or DevEco emulator
+devecocli device list
+devecocli run --skip-build --module entry --device <serial>
+```
+
+Alternative inside **DevEco Studio**:
+- **Build:** `Build > Build Hap(s)/APP(s) > Build Hap(s)` (or `./hvigorw assembleHap` in a DevEco shell).
+- **Local Unit Tests (no device needed):** Right-click `entry/src/test/LocalUnit.test.ets` → **Run 'LocalUnit.test.ets'** (runs Hypium pure-logic tests for `PrivacyFirewall.scrubPii`, `TripNeeds`, `extractFlightCode`, and `WidgetController.fromTrip`).
+- **On-Device Instrumented Tests:** Run `entry/src/ohosTest/ets/test/` against a connected HarmonyOS phone or DevEco emulator for hardware/kit verification.
+
+### 4. Live SIXT Stage Booking Hygiene (2-Step Cancel)
+When testing with `fast_mock: false` against the live SIXT Stage MCP, always cancel test reservations afterward using the built-in **2-step cancel** flow in the Cockpit or Surfaces Test Panel (`POST /v1/cancel` with `confirm: false` to preview `cancel_fee`, followed by `confirm: true` to finalize cancellation and stop the Watchdog & Live View).
+
+---
+
+## Development Platform Issues
+
+In line with the hackathon submission rubric, below are concrete HarmonyOS / DevEco tooling and platform issues encountered during development and how we addressed them:
+
+1. **`ohpm install` hangs / times out over IPv6:** On venue Wi-Fi where IPv6 routing was blackholed, Node.js preferred IPv6 AAAA records for the `ohpm` registry and timed out repeatedly. **Workaround:** Prefix builds with `NODE_OPTIONS=--dns-result-order=ipv4first`.
+2. **API 20 Interactive Widget (`LiveForm`) overflow fails on DevEco emulator (error `801`):** Calling `formProvider.requestOverflow` on the DevEco Studio Phone emulator returns BusinessError `801` (capability unsupported). **Workaround:** Catch `801` cleanly and run an in-card fallback animation while preserving true out-of-frame overflow on supported devices.
+3. **Cross-process `ArkData` `preferences` caching pitfall (`app` vs. `:form` extension):** HarmonyOS runs `FormExtensionAbility` in a separate `:form` process. Each process caches `preferences` in memory, causing silent stale reads and full-file clobbering when the app and widget processes both wrote keys. **Workaround:** Call `preferences.removePreferencesFromCacheSync(ctx, { name })` immediately before every read and write across `BackendConfig`, `TripSessionStore`, `LiveViewService`, `LocalNeedsService`, and `TripWatchService`.
+4. **`LiveViewKit` scenario gap & cross-process sequence error `1003500011`:** LiveViewKit has no car-rental scenario (forcing use of `event: 'PICK_UP'`), requires AppGallery Connect approval for release use (mainland China only; works locally in debug), and rejected rapid updates from the app and `:form` processes with `1003500011` (sequence not strictly increasing when two calls landed in the same second) and `1003500006` (already exists in the other process). **Workaround:** Store a strictly increasing sequence counter in shared preferences, serialize Live View calls in a promise queue, drop late searching animation frames, and retry takeover on `1003500006` / `1003500011`.
+5. **`CoreSpeechKit` and `DataAugmentationKit` (`localChatModel`) emulator availability:** DevEco emulators lack system support for `SystemCapability.DataAugmentation.LocalChatModel` and hardware speech pipelines. **Workaround:** Guard all calls with `canIUse(...)` and runtime `try/catch`, automatically falling back to transparent EN/DE keyword rules for needs extraction and quick-action chips / text input for Co-Pilot.
+6. **`devecocli` regional restrictions outside mainland China:** Commands including `devecocli auth login`, `devecocli signature generate`, `devecocli check compat`, and `devecocli emulator geolocation/sensor` are region-restricted and fail outside mainland China. **Workaround:** Generate debug signing profiles in DevEco Studio GUI and provide transparent in-app demo controls for sensor/geofence/flight-delay testing on emulators.
+7. **Git auto-merge duplicate JSON5 keys in `module.json5`:** Merging two feature branches that added `requestPermissions` at different positions produced a syntactically valid-looking file with two `requestPermissions` keys. **Workaround:** Added explicit duplicate-key JSON/JSON5 validation to branch integration checks.
