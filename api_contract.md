@@ -48,6 +48,7 @@ export interface SenseRequest {
   photos: PhotoInput[];                   // @kit.MediaLibraryKit (PhotoViewPicker)
   location: DeviceLocationInput | null;   // @kit.LocationKit
   shared_items: SharedItemInput[];        // @kit.ShareKit / Want receiver
+  agent_memories: string[];               // Third-party AI agent memories/instructions relevant to booking (e.g. ChatGPT)
   voice_prompt: string;                   // @kit.CoreSpeechKit or Celia Intent prompt
   demo_preset: string;                    // "" | "alpine_ski" | "lake_como" | "ikea_move"
   fast_mock: boolean;                     // true = 50ms mock response for rapid UI dev
@@ -258,8 +259,8 @@ export interface ApiError {
 
 ## 3. Who Uses What (4-Person Contract Map)
 
-* **Person 1 (Backend):** Implements `/v1/*` adapter routes on top of the existing `backend/orchestrator.py` + `world_data.py` + `mcp_client.py` (keeping `fast_mock: true` returning a valid `TripState` in <50ms for parallel dev).
-* **Person 2 (OS Context Kits):** Populates `SenseRequest` directly from `@kit.CalendarKit`, `@kit.MediaLibraryKit` + `@kit.CoreVisionKit` (OCR), `@kit.LocationKit` (GPS + geofence), and `@kit.ShareKit` → calls `POST /v1/sense`. On **Knock-to-Share**, calls `POST /v1/copilot` with `add_addon_code: "AD"`. After `POST /v1/confirm`, writes `calendar_writeback` back into `@kit.CalendarKit`.
+* **Person 1 (Backend):** Implements `/v1/*` adapter routes on top of the existing `backend/orchestrator.py` + `world_data.py` + `mcp_client.py` (keeping `fast_mock: true` returning a valid `TripState` in <50ms for parallel dev) and incorporates `agent_memories` (third-party AI agent context/instructions, defaulting to `[]` if omitted) alongside native OS signals when staging the vehicle and configuration.
+* **Person 2 (OS Context Kits):** Populates `SenseRequest` directly from `@kit.CalendarKit`, `@kit.MediaLibraryKit` + `@kit.CoreVisionKit` (OCR), `@kit.LocationKit` (GPS + geofence), `@kit.ShareKit`, and sanitized `agent_memories` (via `AgentMemoryService` / `PrivacyFirewall`) → calls `POST /v1/sense`. On **Knock-to-Share**, calls `POST /v1/copilot` with `add_addon_code: "AD"`. After `POST /v1/confirm`, writes `calendar_writeback` back into `@kit.CalendarKit`.
 * **Person 3 (HarmonyOS Surfaces):** Consumes `trip.widget_card` (`@kit.FormKit`), `trip.live_view` (`@kit.LiveViewKit`), `trip.knock_share` (`@kit.ShareKit`), and `trip.continuation` (`onContinue` → receiving device calls `GET /v1/trip/{session_id}`). Registers Celia `IntentsKit` schema pointing into `POST /v1/sense` and `POST /v1/heal`.
 * **Person 4 (Core ArkUI + Voice Co-Pilot):** Feeds `trip.spoken_reply` straight into `@kit.CoreSpeechKit` TTS, sends ASR transcripts into `POST /v1/copilot`, renders `TripState` cleanly across the 3 screens, and wires the Demo Trigger Drawer (`POST /v1/heal` & `POST /v1/cancel`).
 
@@ -277,9 +278,9 @@ curl -s http://<LAN_IP>:8765/v1/health
 # 3. Fast-mock UI smoke test (50ms, zero SIXT MCP latency)
 curl -s -X POST http://<LAN_IP>:8765/v1/sense \
   -H "Content-Type: application/json" \
-  -d '{"device_id":"emu-1","calendar_events":[],"ocr_texts":[],"photos":[],"location":null,"shared_items":[],"voice_prompt":"","demo_preset":"alpine_ski","fast_mock":true}'
+  -d '{"device_id":"emu-1","calendar_events":[],"ocr_texts":[],"photos":[],"location":null,"shared_items":[],"agent_memories":[],"voice_prompt":"","demo_preset":"alpine_ski","fast_mock":true}'
 
-# 4. Real HarmonyOS Calendar + OCR + GPS staging (live SIXT Stage MCP Steps 1-9)
+# 4. Real HarmonyOS Calendar + OCR + GPS + Agent Memory staging (live SIXT Stage MCP Steps 1-9)
 curl -s -X POST http://<LAN_IP>:8765/v1/sense \
   -H "Content-Type: application/json" \
   -d '{
@@ -289,6 +290,7 @@ curl -s -X POST http://<LAN_IP>:8765/v1/sense \
     "photos": [],
     "location": {"latitude":48.3537,"longitude":11.7750,"place_hint":"Munich Airport","geofence_event":"ENTER_MUC_AIRPORT"},
     "shared_items": [],
+    "agent_memories": ["ChatGPT memory: User prefers an automatic AWD SUV with winter tires and ski rack when driving to the Alps", "ChatGPT memory: Avoid manual transmission; likes full protection with zero deductible on mountain trips"],
     "voice_prompt": "",
     "demo_preset": "",
     "fast_mock": false

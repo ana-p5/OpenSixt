@@ -16,6 +16,7 @@ export class SearchRequestProvider {
       photos: [],
       location: null,
       shared_items: [],
+      agent_memories: [],
       voice_prompt: '',
       // DEMO: no device context yet, so the backend uses its alpine ski preset.
       demo_preset: 'alpine_ski',

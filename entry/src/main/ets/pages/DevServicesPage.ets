@@ -11,6 +11,7 @@ import {
   KnockSharePayload,
   PhotoInput
 } from '../common/Types';
+import { AgentMemoryService } from '../services/AgentMemoryService';
 import { CalendarService } from '../services/CalendarService';
 import { ContextResult } from '../services/ContextResult';
 import { DEMO_GEOFENCE_EVENT } from '../services/DemoFixtures';
@@ -112,6 +113,10 @@ struct DevServicesPage {
         this.actionButton('Demo share', async (): Promise<string> => {
           ShareService.injectDemoShare();
           return `SIMULATED pending shares: ${JSON.stringify(ShareService.pending())}`;
+        })
+        this.actionButton('Demo memory', async (): Promise<string> => {
+          AgentMemoryService.injectDemoMemories();
+          return `SIMULATED agent memories: ${JSON.stringify(AgentMemoryService.memories())}`;
         })
         this.actionButton('Register knock', async (): Promise<string> => {
           const real: boolean = ShareService.registerKnockShare(

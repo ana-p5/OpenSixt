@@ -10,6 +10,7 @@ import {
   SenseRequest,
   SharedItemInput
 } from '../common/Types';
+import { AgentMemoryService } from './AgentMemoryService';
 import { CalendarService } from './CalendarService';
 import { ContextResult } from './ContextResult';
 import { LocationService } from './LocationService';
@@ -66,6 +67,7 @@ export class PrivacyFirewallOptions {
   voicePrompt: string = ''; // From Person 4's speech input, or ''
   demoPreset: string = '';  // '' | 'alpine_ski' | 'lake_como' | 'ikea_move'
   fastMock: boolean = false; // true = backend answers with its 50 ms mock
+  agentMemories: string[] = []; // Optional extra third-party AI agent memories/instructions
 }
 
 export class FirewallResult {
@@ -180,6 +182,7 @@ export class PrivacyFirewall {
     const rawPhotos: PhotoInput[] = MediaVisionService.picked();
     const rawOcrTexts: string[] = MediaVisionService.ocrTexts();
     const rawShared: SharedItemInput[] = ShareService.pending();
+    const rawAgentMemories: string[] = AgentMemoryService.memories().concat(effectiveOpts.agentMemories);
 
     const simulatedSources: string[] = [];
     if (calendarRes.simulated) {
@@ -193,6 +196,9 @@ export class PrivacyFirewall {
     }
     if (ShareService.pendingIsSimulated()) {
       simulatedSources.push('shared_items');
+    }
+    if (AgentMemoryService.hasSimulatedMemories()) {
+      simulatedSources.push('agent_memories');
     }
 
     // Filter non-trip clutter while never discarding the only calendar signal.
@@ -239,6 +245,14 @@ export class PrivacyFirewall {
       });
     }
 
+    const sanitizedAgentMemories: string[] = [];
+    for (const memory of rawAgentMemories) {
+      const scrubbed: string = PrivacyFirewall.scrubPii(memory);
+      if (scrubbed.length > 0) {
+        sanitizedAgentMemories.push(scrubbed);
+      }
+    }
+
     let sanitizedLocation: DeviceLocationInput | null = null;
     if (locationRes.value !== null) {
       sanitizedLocation = {
@@ -256,6 +270,7 @@ export class PrivacyFirewall {
       photos: sanitizedPhotos,
       location: sanitizedLocation,
       shared_items: sanitizedShared,
+      agent_memories: sanitizedAgentMemories,
       voice_prompt: PrivacyFirewall.scrubPii(effectiveOpts.voicePrompt),
       demo_preset: effectiveOpts.demoPreset,
       fast_mock: effectiveOpts.fastMock
@@ -276,9 +291,12 @@ export class PrivacyFirewall {
     if (sanitizedShared.length > 0) {
       tokensShared.push(`${sanitizedShared.length} shared item(s)`);
     }
+    if (sanitizedAgentMemories.length > 0) {
+      tokensShared.push(`${sanitizedAgentMemories.length} agent memory item(s)`);
+    }
 
     const rawItemsScanned: number = calendarRes.value.length + rawPhotos.length +
-      rawOcrTexts.length + rawShared.length + (locationRes.value !== null ? 1 : 0);
+      rawOcrTexts.length + rawShared.length + rawAgentMemories.length + (locationRes.value !== null ? 1 : 0);
 
     const privacy: PrivacySummary = {
       raw_items_scanned: rawItemsScanned,
@@ -290,7 +308,7 @@ export class PrivacyFirewall {
     p2Info(TAG, `assembled SenseRequest: scanned=${rawItemsScanned} clutter=${clutterDiscarded} ` +
       `pii_leaked=0 events=${keptCalendar.length} photos=${sanitizedPhotos.length} ` +
       `ocr=${sanitizedOcrTexts.length} shared=${sanitizedShared.length} ` +
-      `simulated=[${simulatedSources.join(',')}]`);
+      `memories=${sanitizedAgentMemories.length} simulated=[${simulatedSources.join(',')}]`);
 
     return new FirewallResult(request, privacy, simulatedSources);
   }

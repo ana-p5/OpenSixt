@@ -43,3 +43,10 @@ export function demoSharedItems(): SharedItemInput[] {
     }
   ];
 }
+
+export function demoAgentMemories(): string[] {
+  return [
+    'ChatGPT memory: User prefers an automatic AWD SUV with winter tires and ski rack when driving to the Alps',
+    'ChatGPT memory: Avoid manual transmission; likes full protection with zero deductible on mountain trips'
+  ];
+}
