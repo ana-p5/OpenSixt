@@ -1,41 +1,27 @@
 import { Want } from '@kit.AbilityKit';
 import { SharedItemInput } from '../common/Types';
 import { ContextResult } from './ContextResult';
-import { demoSharedItems } from './DemoFixtures';
-import { p2Info, p2Warn } from './P2Log';
+import { ShareService } from './ShareService';
 
-const TAG: string = 'Share';
-
-// F6: content shared into the app from other apps (@kit.ShareKit).
-// EntryAbility passes every incoming Want to handleWant(); received items are
-// kept until clear(), and SenseService includes them as shared_items.
+// Compatibility facade delegating to ShareService (TEAM_HANDOFF.md canonical name).
 export class ShareReceiverService {
-  private static items: SharedItemInput[] = [];
-  private static simulated: boolean = false;
-
-  // STUB (F0): logs the Want, extracts nothing.
   static async handleWant(want: Want): Promise<ContextResult<SharedItemInput[]>> {
-    p2Info(TAG, `handleWant (stub) action=${want.action ?? ''}`);
-    return new ContextResult<SharedItemInput[]>([], true, 'stub: share parsing not implemented');
+    return ShareService.handleWant(want);
   }
 
   static pending(): SharedItemInput[] {
-    return ShareReceiverService.items;
+    return ShareService.pending();
   }
 
   static pendingIsSimulated(): boolean {
-    return ShareReceiverService.simulated;
+    return ShareService.pendingIsSimulated();
   }
 
-  // SIMULATED: adds the demo shared item (for the emulator or a stage demo).
   static injectDemoShare(): void {
-    p2Warn(TAG, 'SIMULATED shared item added');
-    ShareReceiverService.items = ShareReceiverService.items.concat(demoSharedItems());
-    ShareReceiverService.simulated = true;
+    ShareService.injectDemoShare();
   }
 
   static clear(): void {
-    ShareReceiverService.items = [];
-    ShareReceiverService.simulated = false;
+    ShareService.clear();
   }
 }

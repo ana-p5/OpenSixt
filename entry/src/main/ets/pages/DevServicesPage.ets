@@ -4,15 +4,21 @@
 //   - "pages/DevServicesPage" in resources/base/profile/main_pages.json
 //   - the P2-DEV-ONLY start-page line in entryability/EntryAbility.ets
 import { common } from '@kit.AbilityKit';
-import { DeviceLocationInput, CalendarEventInput, PhotoInput } from '../common/Types';
+import {
+  CalendarEventInput,
+  CopilotRequest,
+  DeviceLocationInput,
+  KnockSharePayload,
+  PhotoInput
+} from '../common/Types';
 import { CalendarService } from '../services/CalendarService';
 import { ContextResult } from '../services/ContextResult';
-import { KnockShareService } from '../services/KnockShareService';
+import { DEMO_GEOFENCE_EVENT } from '../services/DemoFixtures';
 import { LocationService } from '../services/LocationService';
+import { MediaVisionService } from '../services/MediaVisionService';
 import { PermissionReport, PermissionService } from '../services/PermissionService';
-import { PhotoOcrService } from '../services/PhotoOcrService';
-import { SenseBuild, SenseOptions, SenseService } from '../services/SenseService';
-import { ShareReceiverService } from '../services/ShareReceiverService';
+import { FirewallResult, PrivacyFirewall, PrivacyFirewallOptions } from '../services/PrivacyFirewall';
+import { ShareService } from '../services/ShareService';
 
 const DEBUG_SESSION_ID: string = 'debug-session';
 const MAX_LOG_CHARS: number = 6000;
@@ -61,52 +67,79 @@ struct DevServicesPage {
         })
         this.actionButton('Seed calendar', async (): Promise<string> => {
           const count: number = await CalendarService.seedDemoEvents(this.ctx());
-          return `SIMULATED demo events written: ${count}`;
+          return `Device calendar events written: ${count}`;
         })
         this.actionButton('Read calendar', async (): Promise<string> => {
           const res: ContextResult<CalendarEventInput[]> = await CalendarService.readUpcoming(this.ctx(), 14);
           return `${origin(res.simulated)} (${res.note}) ${JSON.stringify(res.value)}`;
         })
-        this.actionButton('Pick photos', async (): Promise<string> => {
-          const res: ContextResult<PhotoInput[]> = await PhotoOcrService.pickPhotos(3);
-          const ocr: string[] = res.value.map((p: PhotoInput): string => p.ocr_text);
-          return `${origin(res.simulated)} (${res.note}) ${res.value.length} photos, OCR: ${JSON.stringify(ocr)}`;
+        this.actionButton('Write rental', async (): Promise<string> => {
+          const ev: CalendarEventInput = {
+            title: 'SIXT Pickup · BMW X3 M50 (Debug)',
+            location: 'Munich Airport T2 · Deck P20',
+            start_iso: '2026-12-04T19:00:00+01:00',
+            end_iso: '2026-12-07T18:00:00+01:00'
+          };
+          const ok: boolean = await CalendarService.writeRentalEvent(ev, this.ctx());
+          return ok ? 'REAL calendar_writeback written' : 'writeRentalEvent failed (check WRITE_CALENDAR)';
+        })
+        this.actionButton('Pick & OCR photo', async (): Promise<string> => {
+          const photo: PhotoInput | null = await MediaVisionService.pickAndScanPhoto();
+          if (photo === null) {
+            return 'No photo selected or picker unavailable';
+          }
+          return `REAL ${photo.filename} b64=${Math.round(photo.image_b64.length / 1024)}KB OCR="${photo.ocr_text}"`;
+        })
+        this.actionButton('Demo OCR', async (): Promise<string> => {
+          MediaVisionService.injectDemoOcr();
+          return `SIMULATED OCR: ${JSON.stringify(MediaVisionService.ocrTexts())}`;
         })
         this.actionButton('Location', async (): Promise<string> => {
-          const res: ContextResult<DeviceLocationInput | null> = await LocationService.getCurrent();
+          const res: ContextResult<DeviceLocationInput | null> = await LocationService.getCurrent(this.ctx());
           return `${origin(res.simulated)} (${res.note}) ${JSON.stringify(res.value)}`;
         })
-        this.actionButton('Start geofence', async (): Promise<string> => {
-          const real: boolean = await LocationService.startGeofence((event: string) => {
-            this.append(`[Geofence] ${event} -> heal body ` +
-            JSON.stringify(SenseService.buildGeofenceHeal(DEBUG_SESSION_ID, event)));
+        this.actionButton('Airport geofence', async (): Promise<string> => {
+          const real: boolean = await LocationService.registerAirportGeofence(() => {
+            this.append('[Geofence] ENTER -> heal body ' +
+              JSON.stringify(PrivacyFirewall.buildGeofenceHeal(DEBUG_SESSION_ID, DEMO_GEOFENCE_EVENT)));
           });
-          return real ? 'REAL geofence active' : 'no real geofence (use Simulate arrival)';
+          return real ? 'REAL MUC geofence active' : 'no real geofence (use Simulate geofence)';
         })
-        this.actionButton('Simulate arrival', async (): Promise<string> => {
-          LocationService.simulateArrival();
-          return 'SIMULATED arrival fired';
+        this.actionButton('Simulate geofence', async (): Promise<string> => {
+          LocationService.simulateGeofenceEnter();
+          return 'SIMULATED MUC geofence enter fired';
         })
         this.actionButton('Demo share', async (): Promise<string> => {
-          ShareReceiverService.injectDemoShare();
-          return `SIMULATED pending shares: ${JSON.stringify(ShareReceiverService.pending())}`;
+          ShareService.injectDemoShare();
+          return `SIMULATED pending shares: ${JSON.stringify(ShareService.pending())}`;
         })
         this.actionButton('Register knock', async (): Promise<string> => {
-          const real: boolean = KnockShareService.register(() => {
-            this.append('[Knock] -> copilot body ' +
-            JSON.stringify(SenseService.buildCoDriverRequest(DEBUG_SESSION_ID)));
-          });
-          return real ? 'REAL knock listener active' : 'no real knock listener (use Simulate knock)';
+          const real: boolean = ShareService.registerKnockShare(
+            (req: CopilotRequest) => {
+              this.append('[Knock] -> copilot body ' + JSON.stringify(req));
+            },
+            (): KnockSharePayload => {
+              return {
+                session_id: DEBUG_SESSION_ID,
+                action: 'ADD_CO_DRIVER',
+                trip_title: 'St. Anton Ski Crew',
+                car_title: 'BMW X3 M50',
+                split_estimate: '181 EUR / person'
+              };
+            }
+          );
+          return real ? 'REAL knockShare listener active' : 'no real knock listener (use Simulate knock)';
         })
         this.actionButton('Simulate knock', async (): Promise<string> => {
-          KnockShareService.simulateKnock();
-          return 'SIMULATED knock fired';
+          const req: CopilotRequest = ShareService.simulateKnockShare(DEBUG_SESSION_ID);
+          return `SIMULATED knock fired -> ${JSON.stringify(req)}`;
         })
         this.actionButton('Build SenseRequest', async (): Promise<string> => {
-          const opts: SenseOptions = new SenseOptions();
+          const opts: PrivacyFirewallOptions = new PrivacyFirewallOptions();
           opts.fastMock = true;
-          const build: SenseBuild = await SenseService.buildSenseRequest(this.ctx(), opts);
-          return `simulated=[${build.simulatedSources.join(',')}] ${JSON.stringify(build.request)}`;
+          const result: FirewallResult = await PrivacyFirewall.buildSenseWithReport(opts, this.ctx());
+          return `simulated=[${result.simulatedSources.join(',')}] privacy=${JSON.stringify(result.privacy)} ` +
+            `req=${JSON.stringify(result.request)}`;
         })
         this.actionButton('Clear log', async (): Promise<string> => {
           this.log = '';

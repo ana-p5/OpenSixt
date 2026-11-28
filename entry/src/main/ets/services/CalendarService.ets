@@ -1,31 +1,207 @@
 import { common } from '@kit.AbilityKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { calendarManager } from '@kit.CalendarKit';
 import { CalendarEventInput } from '../common/Types';
 import { ContextResult } from './ContextResult';
 import { demoCalendarEvents } from './DemoFixtures';
-import { p2Info } from './P2Log';
+import { p2Error, p2Info, p2Warn } from './P2Log';
+import { CALENDAR_PERMISSIONS, PermissionService } from './PermissionService';
 
 const TAG: string = 'Calendar';
+const DEFAULT_DAYS_AHEAD: number = 14;
+const MS_PER_DAY: number = 24 * 60 * 60 * 1000;
+const DEFAULT_EVENT_DURATION_MS: number = 2 * 60 * 60 * 1000;
 
-// F2 (read upcoming events -> SenseRequest.calendar_events) and
-// F9 (write TripState.calendar_writeback back after confirm), via @kit.CalendarKit.
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : `${n}`;
+}
+
+function toIso8601(ms: number): string {
+  const d: Date = new Date(ms);
+  const year: number = d.getFullYear();
+  const month: string = pad2(d.getMonth() + 1);
+  const day: string = pad2(d.getDate());
+  const hour: string = pad2(d.getHours());
+  const minute: string = pad2(d.getMinutes());
+  const second: string = pad2(d.getSeconds());
+  const offsetMin: number = -d.getTimezoneOffset();
+  const sign: string = offsetMin >= 0 ? '+' : '-';
+  const absOffset: number = Math.abs(offsetMin);
+  const offHours: string = pad2(Math.floor(absOffset / 60));
+  const offMins: string = pad2(absOffset % 60);
+  return `${year}-${month}-${day}T${hour}:${minute}:${second}${sign}${offHours}:${offMins}`;
+}
+
+function parseIsoMs(iso: string, fallbackMs: number): number {
+  const parsed: number = Date.parse(iso);
+  return Number.isNaN(parsed) ? fallbackMs : parsed;
+}
+
+// Reads upcoming trip events (-> SenseRequest.calendar_events) and writes back
+// confirmed SIXT rentals (TripState.calendar_writeback) via @kit.CalendarKit.
 export class CalendarService {
-  // STUB (F0): returns the simulated demo event.
-  static async readUpcoming(ctx: common.Context, daysAhead: number): Promise<ContextResult<CalendarEventInput[]>> {
-    p2Info(TAG, `readUpcoming (stub) daysAhead=${daysAhead} area=${ctx.area}`);
-    return new ContextResult<CalendarEventInput[]>(demoCalendarEvents(), true, 'stub: demo calendar event');
+  // Handoff contract method: 1-line call returning upcoming 14-day events
+  // with graceful demo fallback if permission is denied or calendar is empty.
+  static async readUpcomingTripEvents(
+    ctx?: common.Context,
+    daysAhead: number = DEFAULT_DAYS_AHEAD
+  ): Promise<CalendarEventInput[]> {
+    const resolved: common.Context | null = PermissionService.resolveContext(ctx);
+    if (resolved === null) {
+      p2Warn(TAG, 'readUpcomingTripEvents: no context available; using simulated demo events');
+      return demoCalendarEvents();
+    }
+    const result: ContextResult<CalendarEventInput[]> = await CalendarService.readUpcoming(resolved, daysAhead);
+    return result.value;
   }
 
-  // Writes the demo events into the device calendar through the real API, so
-  // readUpcoming() has predictable data. Returns how many events were written.
-  // STUB (F0): writes nothing.
+  // Handoff contract method: writes confirmed TripState.calendar_writeback to system Calendar.
+  static async writeRentalEvent(ev: CalendarEventInput, ctx?: common.Context): Promise<boolean> {
+    const resolved: common.Context | null = PermissionService.resolveContext(ctx);
+    if (resolved === null) {
+      p2Warn(TAG, 'writeRentalEvent: no context available');
+      return false;
+    }
+    return CalendarService.writeBack(resolved, ev);
+  }
+
+  // Reads upcoming events over the next `daysAhead` days and labels real vs. simulated data.
+  static async readUpcoming(
+    ctx: common.Context,
+    daysAhead: number = DEFAULT_DAYS_AHEAD
+  ): Promise<ContextResult<CalendarEventInput[]>> {
+    try {
+      const hasRead: boolean = PermissionService.isGranted('ohos.permission.READ_CALENDAR') ||
+        await PermissionService.ensurePermissions(CALENDAR_PERMISSIONS);
+      if (!hasRead) {
+        p2Warn(TAG, 'READ_CALENDAR denied; falling back to simulated demo events');
+        return new ContextResult<CalendarEventInput[]>(
+          demoCalendarEvents(),
+          true,
+          'fallback: READ_CALENDAR denied'
+        );
+      }
+
+      const mgr: calendarManager.CalendarManager = calendarManager.getCalendarManager(ctx);
+      let calendars: calendarManager.Calendar[] = [];
+      try {
+        calendars = await mgr.getAllCalendars();
+      } catch (_allErr) {
+        const defaultCal: calendarManager.Calendar = await mgr.getCalendar();
+        calendars = [defaultCal];
+      }
+
+      const nowMs: number = Date.now();
+      const endMs: number = nowMs + Math.max(1, daysAhead) * MS_PER_DAY;
+      const filter: calendarManager.EventFilter = calendarManager.EventFilter.filterByTime(nowMs, endMs);
+
+      const collected: CalendarEventInput[] = [];
+      for (const cal of calendars) {
+        try {
+          const events: calendarManager.Event[] = await cal.getEvents(filter);
+          for (const ev of events) {
+            const title: string = ev.title !== undefined ? ev.title.trim() : '';
+            if (title.length === 0) {
+              continue;
+            }
+            const locStr: string = (ev.location !== undefined && ev.location.location !== undefined)
+              ? ev.location.location.trim()
+              : '';
+            const startMs: number = ev.startTime > 0 ? ev.startTime : nowMs;
+            const endTimeMs: number = ev.endTime > startMs ? ev.endTime : startMs + DEFAULT_EVENT_DURATION_MS;
+            const mapped: CalendarEventInput = {
+              title: title,
+              location: locStr,
+              start_iso: toIso8601(startMs),
+              end_iso: toIso8601(endTimeMs)
+            };
+            collected.push(mapped);
+          }
+        } catch (calErr) {
+          const bizErr: BusinessError = calErr as BusinessError;
+          p2Warn(TAG, `getEvents skipped one calendar: code=${bizErr.code} msg=${bizErr.message}`);
+        }
+      }
+
+      if (collected.length === 0) {
+        p2Warn(TAG, `no real calendar events in next ${daysAhead}d; falling back to demo events`);
+        return new ContextResult<CalendarEventInput[]>(
+          demoCalendarEvents(),
+          true,
+          `fallback: 0 device events in next ${daysAhead}d`
+        );
+      }
+
+      collected.sort((a: CalendarEventInput, b: CalendarEventInput): number => {
+        return a.start_iso.localeCompare(b.start_iso);
+      });
+      p2Info(TAG, `readUpcoming loaded ${collected.length} REAL calendar event(s)`);
+      return new ContextResult<CalendarEventInput[]>(
+        collected,
+        false,
+        `${collected.length} device calendar event(s)`
+      );
+    } catch (err) {
+      const bizErr: BusinessError = err as BusinessError;
+      p2Error(TAG, `readUpcoming failed: code=${bizErr.code} msg=${bizErr.message}`);
+      return new ContextResult<CalendarEventInput[]>(
+        demoCalendarEvents(),
+        true,
+        `fallback: calendar error (${bizErr.code ?? -1})`
+      );
+    }
+  }
+
+  // Writes the demo events into the device calendar through @kit.CalendarKit,
+  // so readUpcoming() returns predictable real device data during a stage demo.
   static async seedDemoEvents(ctx: common.Context): Promise<number> {
-    p2Info(TAG, `seedDemoEvents (stub) area=${ctx.area}`);
-    return 0;
+    const events: CalendarEventInput[] = demoCalendarEvents();
+    let written: number = 0;
+    for (const ev of events) {
+      const ok: boolean = await CalendarService.writeBack(ctx, ev);
+      if (ok) {
+        written += 1;
+      }
+    }
+    p2Info(TAG, `seedDemoEvents wrote ${written}/${events.length} event(s)`);
+    return written;
   }
 
-  // STUB (F0): does not write; reports failure.
+  // Writes a CalendarEventInput into the default HarmonyOS Calendar.
   static async writeBack(ctx: common.Context, event: CalendarEventInput): Promise<boolean> {
-    p2Info(TAG, `writeBack (stub) "${event.title}" area=${ctx.area}`);
-    return false;
+    try {
+      const hasWrite: boolean = PermissionService.isGranted('ohos.permission.WRITE_CALENDAR') ||
+        await PermissionService.ensurePermissions(CALENDAR_PERMISSIONS);
+      if (!hasWrite) {
+        p2Warn(TAG, `writeBack denied (WRITE_CALENDAR) for "${event.title}"`);
+        return false;
+      }
+
+      const nowMs: number = Date.now();
+      const startMs: number = parseIsoMs(event.start_iso, nowMs + 60 * 60 * 1000);
+      const endMs: number = parseIsoMs(event.end_iso, startMs + DEFAULT_EVENT_DURATION_MS);
+      const safeEndMs: number = endMs > startMs ? endMs : startMs + DEFAULT_EVENT_DURATION_MS;
+
+      const mgr: calendarManager.CalendarManager = calendarManager.getCalendarManager(ctx);
+      const calendar: calendarManager.Calendar = await mgr.getCalendar();
+      const nativeLocation: calendarManager.Location = {
+        location: event.location
+      };
+      const nativeEvent: calendarManager.Event = {
+        title: event.title,
+        type: calendarManager.EventType.NORMAL,
+        startTime: startMs,
+        endTime: safeEndMs,
+        location: nativeLocation,
+        reminderTime: [30]
+      };
+      const eventId: number = await calendar.addEvent(nativeEvent);
+      p2Info(TAG, `writeBack succeeded: eventId=${eventId} title="${event.title}"`);
+      return eventId >= 0;
+    } catch (err) {
+      const bizErr: BusinessError = err as BusinessError;
+      p2Error(TAG, `writeBack failed: code=${bizErr.code} msg=${bizErr.message}`);
+      return false;
+    }
   }
 }
