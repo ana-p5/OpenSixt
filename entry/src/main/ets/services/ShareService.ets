@@ -285,10 +285,10 @@ export class ShareService {
     return ShareService.simulated;
   }
 
-  // SIMULATED: adds the demo shared item (for emulator or stage demo).
-  static injectDemoShare(): void {
+  // SIMULATED: adds demo shared items (default: the ski demo booking; test profiles pass their own).
+  static injectDemoShare(items: SharedItemInput[] = demoSharedItems()): void {
     p2Warn(TAG, 'SIMULATED shared item added');
-    ShareService.items = ShareService.items.concat(demoSharedItems());
+    ShareService.items = ShareService.items.concat(items);
     ShareService.simulated = true;
   }
 

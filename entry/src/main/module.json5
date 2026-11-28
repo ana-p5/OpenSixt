@@ -31,6 +31,16 @@
         }
       },
       {
+        "name": "ohos.permission.READ_IMAGEVIDEO",
+        "reason": "$string:reason_read_imagevideo",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "inuse"
+        }
+      },
+      {
         "name": "ohos.permission.WRITE_CALENDAR",
         "reason": "$string:reason_write_calendar",
         "usedScene": {

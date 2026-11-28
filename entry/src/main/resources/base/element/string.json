@@ -17,6 +17,10 @@
       "value": "Read upcoming trips from your calendar to stage a rental automatically."
     },
     {
+      "name": "reason_read_imagevideo",
+      "value": "Read the text in your photos from the last 14 days on this phone to find trip bookings. Photos never leave your phone."
+    },
+    {
       "name": "reason_write_calendar",
       "value": "Save confirmed SIXT rental pickup details back into your calendar."
     },

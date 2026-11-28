@@ -1,4 +1,4 @@
-import { common } from '@kit.AbilityKit';
+import { common, Permissions } from '@kit.AbilityKit';
 import { BackendConfig } from '../common/BackendConfig';
 import { TripApi } from '../common/TripApi';
 import { CalendarEventInput, PrivacySummary, SenseRequest, TripState } from '../common/Types';
@@ -8,8 +8,10 @@ import { MediaVisionService } from './MediaVisionService';
 import { p2Error, p2Info, p2Warn } from './P2Log';
 import { PermissionService } from './PermissionService';
 import { FirewallResult, PrivacyFirewall, PrivacyFirewallOptions } from './PrivacyFirewall';
+import { TripProfileService } from './TripProfiles';
 
 const TAG: string = 'Planner';
+const PHOTO_LIBRARY_PERMISSION: Permissions[] = ['ohos.permission.READ_IMAGEVIDEO'];
 
 export const STEP_COLLECT: number = 0; // calendar, location, shared items, photo text
 export const STEP_ANALYZE: number = 1; // on-device needs extraction
@@ -31,11 +33,24 @@ export class TripPlanResult {
 // One-tap flow: collect on-device context -> extract needs locally ->
 // send ONLY the needs (as ocr_texts lines) to POST /v1/sense -> suggested car.
 export class TripPlanner {
+  // Photo text for this plan: with full library access, search the last 14 days of photos on this
+  // phone. Without it, only photos the user added via "Add trip photos" are used (no picker here).
+  private static async collectPhotos(ctx: common.UIAbilityContext): Promise<void> {
+    const granted: boolean = await PermissionService.ensurePermissions(PHOTO_LIBRARY_PERMISSION, ctx);
+    if (granted) {
+      await MediaVisionService.scanRecentLibrary(ctx, TripProfileService.activeTag(ctx));
+      return;
+    }
+    p2Info(TAG, `no full photo access; using ${MediaVisionService.picked().length} photo(s) added by the user`);
+    MediaVisionService.clearLibraryTexts();
+  }
+
   static async plan(ctx: common.UIAbilityContext, onProgress: PlanProgress): Promise<TripPlanResult> {
     const result: TripPlanResult = new TripPlanResult();
     PermissionService.setContext(ctx);
 
     onProgress(STEP_COLLECT);
+    await TripPlanner.collectPhotos(ctx);
     const fwOpts: PrivacyFirewallOptions = new PrivacyFirewallOptions();
     const collected: FirewallResult = await PrivacyFirewall.buildSenseWithReport(fwOpts, ctx);
     result.privacy = collected.privacy;

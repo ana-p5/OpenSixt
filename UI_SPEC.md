@@ -119,10 +119,11 @@ SIXT                                     ⋯
 ## 5. Everything Else Lives Behind `⋯` (Secondary Sheet)
 
 Tapping `⋯` opens a clean modal/drawer completely separated from the booking surface:
-1. **Context inputs:** Add trip photos (local OCR), toggle AI Memory (`AgentMemoryService`).
+1. **Context inputs:** Add trip photos (local OCR).
 2. **Fleet Browse:** Optional `POST /v1/cars/search` browser.
-3. **Demo & Watchdog:** Seed/remove demo Calendar & Gallery data, trigger simulated Flight Delay / Weather Self-Heal.
-4. **Settings & Dev Tools:** Backend URL, `fast_mock` switch, links to `DevServicesPage` and `SurfacesTestPanel`.
+3. **Test profiles:** five fictional trips (Ski weekend, Lake Como getaway, IKEA move, Family holiday, Business trip Berlin), each with a one-line description. Tapping one loads its calendar event, gallery screenshots, shared booking and AI memories (replacing the previous profile), closes the sheet and returns to **Get my car**; **Clear test profile** removes it again.
+4. **Demo & Watchdog** (only with a trip on screen): trigger simulated Flight Delay / Weather Self-Heal, Start over.
+5. **Settings & Dev Tools:** Backend URL, `fast_mock` switch, links to `DevServicesPage` and `SurfacesTestPanel`.
 
 ---
 
