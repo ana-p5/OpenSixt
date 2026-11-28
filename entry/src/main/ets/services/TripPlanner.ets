@@ -1,10 +1,11 @@
 import { common } from '@kit.AbilityKit';
 import { BackendConfig } from '../common/BackendConfig';
 import { TripApi } from '../common/TripApi';
-import { PrivacySummary, SenseRequest, TripState } from '../common/Types';
+import { CalendarEventInput, PrivacySummary, SenseRequest, TripState } from '../common/Types';
+import { WidgetUpdater } from '../widgets/WidgetUpdater';
 import { TripNeeds, LocalNeedsService } from './LocalNeedsService';
 import { MediaVisionService } from './MediaVisionService';
-import { p2Error, p2Info } from './P2Log';
+import { p2Error, p2Info, p2Warn } from './P2Log';
 import { PermissionService } from './PermissionService';
 import { FirewallResult, PrivacyFirewall, PrivacyFirewallOptions } from './PrivacyFirewall';
 
@@ -43,23 +44,27 @@ export class TripPlanner {
 
     onProgress(STEP_ANALYZE);
     result.needs = await LocalNeedsService.extract(collected.request);
+    LocalNeedsService.saveCachedNeeds(ctx, result.needs, collected.request.agent_memories);
 
     onProgress(STEP_SEND);
     const config: BackendConfig = BackendConfig.load(ctx);
+    const calWindow: CalendarEventInput | null = result.needs.toCalendarWindow();
+    const calendarEvents: CalendarEventInput[] = calWindow !== null ? [calWindow] : [];
     const request: SenseRequest = {
       device_id: collected.request.device_id,
-      calendar_events: [],
+      calendar_events: calendarEvents,
       ocr_texts: result.needs.toLines(),
       photos: [],
       location: null,
       shared_items: [],
-      agent_memories: [],
+      agent_memories: collected.request.agent_memories.slice(),
       voice_prompt: '',
       demo_preset: '',
       fast_mock: config.fastMock
     };
     result.sentRequest = request;
-    p2Info(TAG, `needs-only request: ${request.ocr_texts.length} lines, fast_mock=${request.fast_mock}`);
+    p2Info(TAG, `needs-only request: ${request.ocr_texts.length} lines, ` +
+      `calWindow=${calendarEvents.length}, memories=${request.agent_memories.length}, fast_mock=${request.fast_mock}`);
 
     if (config.useMock || config.baseUrl.length === 0) {
       result.error = 'Backend URL not set. Add it under Settings.';
@@ -69,6 +74,12 @@ export class TripPlanner {
     try {
       result.trip = await new TripApi(config.baseUrl).sense(request);
       p2Info(TAG, `backend suggested "${result.trip.vehicle.title}" (${result.trip.mode})`);
+      try {
+        await WidgetUpdater.pushTripToWidget(ctx, result.trip);
+      } catch (widgetErr) {
+        const we: Error = widgetErr as Error;
+        p2Warn(TAG, `WidgetUpdater.pushTripToWidget failed (non-fatal): ${we.message}`);
+      }
     } catch (err) {
       const e: Error = err as Error;
       result.error = `Backend error: ${e.message}`;
