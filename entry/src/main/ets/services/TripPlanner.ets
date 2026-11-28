@@ -45,7 +45,35 @@ export class TripPlanner {
     MediaVisionService.clearLibraryTexts();
   }
 
-  static async plan(ctx: common.UIAbilityContext, onProgress: PlanProgress): Promise<TripPlanResult> {
+  private static running: boolean = false;
+
+  static isRunning(): boolean {
+    return TripPlanner.running;
+  }
+
+  // The in-app button and the One Tap widget (WidgetPlanRunner) both call this, so they run the
+  // exact same steps. interactive=false is the widget case: the app is in the background and
+  // cannot show permission dialogs, so only access the user already granted is used (as if
+  // they had declined the dialog in the app). One plan at a time: they share photo-text state.
+  static async plan(ctx: common.UIAbilityContext, onProgress: PlanProgress,
+    interactive: boolean = true): Promise<TripPlanResult> {
+    if (TripPlanner.running) {
+      const busy: TripPlanResult = new TripPlanResult();
+      busy.error = 'Already finding your car. Try again in a moment.';
+      p2Warn(TAG, 'plan requested while another plan is running; ignored');
+      return busy;
+    }
+    TripPlanner.running = true;
+    PermissionService.setPromptsAllowed(interactive);
+    try {
+      return await TripPlanner.run(ctx, onProgress);
+    } finally {
+      PermissionService.setPromptsAllowed(true);
+      TripPlanner.running = false;
+    }
+  }
+
+  private static async run(ctx: common.UIAbilityContext, onProgress: PlanProgress): Promise<TripPlanResult> {
     const result: TripPlanResult = new TripPlanResult();
     PermissionService.setContext(ctx);
 

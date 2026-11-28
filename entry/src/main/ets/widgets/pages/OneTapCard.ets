@@ -1,5 +1,6 @@
 // SIXT One Tap 2x2 widget, whole trip from the home screen:
-// Find my car -> Searching (POST /v1/sense) -> Success! [Confirm] (POST /v1/confirm)
+// Find my car -> Searching (the app runs the same trip planner as its own button, in the
+// background without opening: WidgetPlanRunner) -> Success! [Confirm] (POST /v1/confirm)
 // -> Booked [Start ride] -> On the road [End ride] -> Ride is over -> Find my car.
 // Start/End ride are SIMULATED on the device (no backend endpoint yet). Tapping the card
 // body opens the booking screen in the app with the session_id.
@@ -43,8 +44,15 @@ struct OneTapCard {
     });
   }
 
+  // 'call' starts the app's EntryAbility in the background (no window) and runs its 'planTrip'
+  // handler: the same TripPlanner as the in-app button. The planner can take longer than the
+  // ~10 s the widget process is kept alive, so it cannot run here.
   private search(): void {
-    postCardAction(this, { action: 'message', params: { cmd: 'search' } });
+    postCardAction(this, {
+      action: 'call',
+      abilityName: 'EntryAbility',
+      params: { method: 'planTrip' }
+    });
   }
 
   private send(cmd: string): void {

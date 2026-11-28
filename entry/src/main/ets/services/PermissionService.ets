@@ -22,6 +22,17 @@ export class PermissionReport {
 // Runtime permission helper + shared UIAbilityContext registry for Person 2 kits.
 export class PermissionService {
   private static abilityContext: common.UIAbilityContext | null = null;
+  // false while the app works in the background (One Tap widget plan): no dialog can be shown,
+  // so missing permissions count as declined.
+  private static promptsAllowed: boolean = true;
+
+  static setPromptsAllowed(allowed: boolean): void {
+    PermissionService.promptsAllowed = allowed;
+  }
+
+  static canPrompt(): boolean {
+    return PermissionService.promptsAllowed;
+  }
 
   static setContext(ctx: common.UIAbilityContext): void {
     PermissionService.abilityContext = ctx;
@@ -77,6 +88,10 @@ export class PermissionService {
     }
     if (missing.length === 0) {
       return true;
+    }
+    if (!PermissionService.promptsAllowed) {
+      p2Info(TAG, `running in the background; not asking for [${missing.join(',')}]`);
+      return false;
     }
 
     const uiCtx: common.UIAbilityContext | null = ctx !== undefined ? ctx : PermissionService.abilityContext;
