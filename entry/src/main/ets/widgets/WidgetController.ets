@@ -8,7 +8,8 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BackendConfig } from '../common/BackendConfig';
 import { TripApi } from '../common/TripApi';
 import { SearchRequestProvider } from './SearchRequestProvider';
-import { ConfigOption, TripState } from '../common/Types';
+import { ConfigOption, LiveViewData, TripState } from '../common/Types';
+import { LiveViewService } from './LiveViewService';
 
 const DOMAIN = 0x0002;
 const TAG = 'SixthSenseWidget';
@@ -286,21 +287,28 @@ export class WidgetController {
     const started = Date.now();
     try {
       let view: WidgetView;
+      let liveData: LiveViewData;
       if (config.useMock) {
         // MOCK: no backend configured; pretend the agent searched for a moment.
         await new Promise<void>((resolve: () => void) => setTimeout(resolve, 2500));
         TripSessionStore.write(ctx, KEY_MOCK_STATUS, 'staged');
         TripSessionStore.write(ctx, KEY_MOCK_SWAPPED, false);
         view = WidgetController.mockView(ctx);
+        liveData = WidgetController.mockLiveView();
       } else {
         const request = await SearchRequestProvider.build(ctx, config.fastMock);
         const trip = await new TripApi(config.baseUrl).sense(request);
         TripSessionStore.setSessionId(ctx, trip.session_id);
         view = WidgetController.fromTrip(trip);
+        liveData = trip.live_view;
       }
       TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_FOUND);
       hilog.info(DOMAIN, TAG, 'One Tap search found %{public}s in %{public}d ms', view.carTitle, Date.now() - started);
       await WidgetController.pushAll(ctx, view);
+      // Best effort: the system usually only allows starting a Live View while the app is in
+      // the foreground, so WidgetLaunch starts it again when the user opens the booking.
+      const lv = await LiveViewService.startOrUpdateLiveView(ctx, liveData);
+      hilog.info(DOMAIN, TAG, 'Live View from widget: %{public}s', lv.message);
     } catch (err) {
       const text = WidgetController.errorText(err as Error);
       hilog.error(DOMAIN, TAG, 'One Tap search failed after %{public}d ms: %{public}s', Date.now() - started, text);
@@ -437,6 +445,19 @@ export class WidgetController {
       return value ?? '';
     }
     return `${months[Number.parseInt(m[1]) - 1]} ${Number.parseInt(m[2])} ${m[3]}`;
+  }
+
+  // MOCK DATA: Live View payload matching mockView().
+  static mockLiveView(): LiveViewData {
+    const data: LiveViewData = {
+      active: true,
+      capsule_text: 'SIXT · Staged 19:00',
+      title: 'BMW X3 xDrive Staged',
+      subtitle: 'MUC Airport · 19:00 · 358.08 EUR',
+      progress_percent: 50,
+      alert_banner: ''
+    };
+    return data;
   }
 
   // MOCK DATA: local stand-in for GET /v1/trip when backend.json sets use_mock: true.

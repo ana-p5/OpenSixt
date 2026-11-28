@@ -14,11 +14,11 @@ export default class EntryAbility extends UIAbility {
     }
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
     // Opened from a SIXT widget or Live View: expose screen + session_id via AppStorage.
-    WidgetLaunch.handle(want);
+    WidgetLaunch.handle(this.context, want);
   }
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
-    WidgetLaunch.handle(want);
+    WidgetLaunch.handle(this.context, want);
   }
 
   onDestroy(): void {

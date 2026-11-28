@@ -17,6 +17,21 @@ struct OneTapCard {
   @LocalStorageProp('isMock') isMock: boolean = false;
   @LocalStorageProp('message') message: string = '';
   @LocalStorageProp('imgName') imgName: string = '';
+  @State carX: number = -36;
+  @State pulse: number = 0;
+
+  // Searching animation: the car drives back and forth over a pulsing "radar" ring.
+  // Widget animations are capped at 2000 ms per cycle, so this loops short cycles.
+  private startSearchAnimation(): void {
+    this.carX = -36;
+    this.pulse = 0;
+    animateTo({ duration: 1400, curve: Curve.EaseInOut, iterations: -1, playMode: PlayMode.Alternate }, () => {
+      this.carX = 36;
+    });
+    animateTo({ duration: 1000, curve: Curve.EaseOut, iterations: -1 }, () => {
+      this.pulse = 1;
+    });
+  }
 
   private search(): void {
     postCardAction(this, { action: 'message', params: { cmd: 'search' } });
@@ -83,10 +98,21 @@ struct OneTapCard {
   @Builder
   searching() {
     Column({ space: 8 }) {
-      LoadingProgress()
-        .width(48)
-        .height(48)
-        .color(ONETAP_ORANGE)
+      Stack() {
+        Circle({ width: 64, height: 64 })
+          .fill(ONETAP_ORANGE)
+          .opacity(0.35 * (1 - this.pulse))
+          .scale({ x: 0.6 + 0.6 * this.pulse, y: 0.6 + 0.6 * this.pulse })
+        Image($r('app.media.sixt_car'))
+          .width(50)
+          .height(22)
+          .objectFit(ImageFit.Contain)
+          .translate({ x: this.carX })
+      }
+      .width('100%')
+      .height(64)
+      .clip(true)
+      .onAppear(() => this.startSearchAnimation())
       Text('Searching…')
         .fontSize(14)
         .fontWeight(FontWeight.Bold)
@@ -114,7 +140,7 @@ struct OneTapCard {
           .width(18)
           .height(18)
           .textAlign(TextAlign.Center)
-        Text('Car found')
+        Text('Success!')
           .fontSize(13)
           .fontWeight(FontWeight.Bold)
           .fontColor(ONETAP_GREEN)
@@ -136,7 +162,7 @@ struct OneTapCard {
           .fontSize(11)
           .fontColor('#B3FFFFFF')
         Blank()
-        Text('View ›')
+        Text('Start booking ›')
           .fontSize(11)
           .fontWeight(FontWeight.Medium)
           .fontColor(ONETAP_ORANGE)

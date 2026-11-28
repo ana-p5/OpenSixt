@@ -24,7 +24,7 @@ HarmonyOS app (API 20+, targets 6.1.1(24)) for the team's "SIXT Sixth Sense" tri
 
 | Surface | Kit | Files | Data |
 |---|---|---|---|
-| **SIXT One Tap** 2×2 widget | FormKit | `pages/OneTapCard.ets`, `SearchRequestProvider.ets` | tap → `POST /v1/sense` → Searching… → Car found → tap opens booking (`screen=booking`, `session_id`) |
+| **SIXT One Tap** 2×2 widget | FormKit | `pages/OneTapCard.ets`, `SearchRequestProvider.ets` | tap → car animation while `POST /v1/sense` runs → Success! → tap “Start booking” opens the app (`screen=booking`, `session_id`) and starts the Live View |
 | **SIXT Trip** 2×4 widget | FormKit | `pages/WidgetCard.ets` | `widget_card` + Confirm / Swap |
 | **SIXT Status** 2×2 widget | FormKit | `pages/CompactCard.ets` | badge, car, pickup countdown / bay |
 | **SIXT Trip Dashboard** 4×4 widget | FormKit | `pages/DashboardCard.ets` | + `world` weather/route, add-ons, Open Co-Pilot |
