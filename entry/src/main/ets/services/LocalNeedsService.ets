@@ -1,3 +1,5 @@
+import { common } from '@kit.AbilityKit';
+import { preferences } from '@kit.ArkData';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { localChatModel } from '@kit.DataAugmentationKit';
 import { CalendarEventInput, SenseRequest, SharedItemInput } from '../common/Types';
@@ -7,6 +9,9 @@ const TAG: string = 'Needs';
 const LLM_SYSCAP: string = 'SystemCapability.DataAugmentation.LocalChatModel';
 const LLM_TIMEOUT_MS: number = 45000;
 const MAX_PROMPT_CHARS: number = 3000;
+const NEEDS_CACHE_PREFS: string = 'sixt_needs_cache';
+const KEY_CACHED_NEEDS: string = 'cached_needs_json';
+const KEY_CACHED_MEMORIES: string = 'cached_memories_json';
 
 export const NEEDS_SOURCE_LLM: string = 'local-llm';
 export const NEEDS_SOURCE_RULES: string = 'rules';
@@ -31,33 +36,73 @@ export class TripNeeds {
   toLines(): string[] {
     const lines: string[] = [`TRIP NEEDS (extracted on-device, ${this.source})`];
     if (this.passengers > 0) {
-      lines.push(`Passengers: ${this.passengers}`);
+      lines.push(`${this.passengers} passengers`);
     }
     if (this.childSeat) {
       lines.push('Child seat needed');
     }
     if (this.automatic) {
-      lines.push('Transmission: automatic only');
+      lines.push('Automatic transmission only');
     }
     if (this.winter) {
       lines.push('Winter conditions: snow, winter tyres');
     }
-    if (this.luggage.length > 0) {
-      lines.push(`Luggage: ${this.luggage}`);
+    const luggageText: string = this.luggage.trim();
+    if (luggageText.length > 0) {
+      lines.push(`Luggage: ${luggageText}`);
     }
-    if (this.destination.length > 0) {
-      lines.push(`Destination: ${this.destination}`);
+    const destText: string = this.destination.trim();
+    if (destText.length > 0) {
+      lines.push(`Destination: ${destText}`);
     }
-    if (this.crossBorderCountry.length > 0) {
-      lines.push(`Cross-border: ${this.crossBorderCountry}`);
+    const borderText: string = this.crossBorderCountry.trim();
+    if (borderText.length > 0) {
+      lines.push(`Cross-border: ${borderText}`);
     }
-    if (this.pickupPlace.length > 0 || this.pickupTime.length > 0) {
-      lines.push(`Pickup: ${this.pickupPlace} ${this.pickupTime}`.trim());
+    const pickupPlaceText: string = this.pickupPlace.trim();
+    const pickupTimeText: string = this.pickupTime.trim();
+    if (pickupPlaceText.length > 0 && pickupTimeText.length > 0) {
+      lines.push(`Pickup: ${pickupPlaceText} at ${pickupTimeText}`);
+    } else if (pickupPlaceText.length > 0) {
+      lines.push(`Pickup: ${pickupPlaceText}`);
+    } else if (pickupTimeText.length > 0) {
+      lines.push(`Pickup: ${pickupTimeText}`);
     }
-    if (this.returnTime.length > 0) {
-      lines.push(`Return: ${this.returnTime}`);
+    const returnTimeText: string = this.returnTime.trim();
+    if (returnTimeText.length > 0) {
+      lines.push(`Return: ${returnTimeText}`);
     }
     return lines;
+  }
+
+  // Privacy-safe time-window-only calendar event so the backend parses exact pickup/return
+  // timestamps without ever receiving private calendar titles.
+  toCalendarWindow(): CalendarEventInput | null {
+    const startIso: string = this.pickupTime.trim();
+    if (startIso.length === 0) {
+      return null;
+    }
+    const dest: string = this.destination.trim();
+    const event: CalendarEventInput = {
+      title: dest.length > 0 ? 'Trip to ' + dest : 'Planned Trip',
+      location: this.pickupPlace.trim(),
+      start_iso: startIso,
+      end_iso: this.returnTime.trim()
+    };
+    return event;
+  }
+
+  hasAnySignal(): boolean {
+    return this.passengers > 0 ||
+      this.childSeat ||
+      this.automatic ||
+      this.winter ||
+      this.luggage.trim().length > 0 ||
+      this.destination.trim().length > 0 ||
+      this.crossBorderCountry.trim().length > 0 ||
+      this.pickupPlace.trim().length > 0 ||
+      this.pickupTime.trim().length > 0 ||
+      this.returnTime.trim().length > 0;
   }
 
   // Short labels for UI chips.
@@ -89,6 +134,22 @@ export class TripNeeds {
     }
     return chips;
   }
+}
+
+// Shape persisted across processes (main app <-> :form widget) in ArkData preferences.
+interface CachedNeedsData {
+  passengers?: number;
+  childSeat?: boolean;
+  automatic?: boolean;
+  winter?: boolean;
+  luggage?: string;
+  destination?: string;
+  crossBorderCountry?: string;
+  pickupPlace?: string;
+  pickupTime?: string;
+  returnTime?: string;
+  source?: string;
+  llmNote?: string;
 }
 
 // Shape the local LLM is asked to answer with.
@@ -179,6 +240,105 @@ export class LocalNeedsService {
       return canIUse(LLM_SYSCAP);
     } catch (e) {
       return false;
+    }
+  }
+
+  // Persists extracted TripNeeds + scrubbed agent memories in cross-process preferences
+  // so the :form widget process can reuse real on-device context without prompting dialogs.
+  static saveCachedNeeds(ctx: common.Context, needs: TripNeeds, agentMemories: string[]): void {
+    try {
+      preferences.removePreferencesFromCacheSync(ctx, { name: NEEDS_CACHE_PREFS });
+      const store: preferences.Preferences = preferences.getPreferencesSync(ctx, { name: NEEDS_CACHE_PREFS });
+      const payload: CachedNeedsData = {
+        passengers: needs.passengers,
+        childSeat: needs.childSeat,
+        automatic: needs.automatic,
+        winter: needs.winter,
+        luggage: needs.luggage,
+        destination: needs.destination,
+        crossBorderCountry: needs.crossBorderCountry,
+        pickupPlace: needs.pickupPlace,
+        pickupTime: needs.pickupTime,
+        returnTime: needs.returnTime,
+        source: needs.source,
+        llmNote: needs.llmNote
+      };
+      const cleanMemories: string[] = [];
+      for (const entry of agentMemories) {
+        const trimmed: string = entry.trim();
+        if (trimmed.length > 0) {
+          cleanMemories.push(trimmed);
+        }
+      }
+      store.putSync(KEY_CACHED_NEEDS, JSON.stringify(payload));
+      store.putSync(KEY_CACHED_MEMORIES, JSON.stringify(cleanMemories));
+      store.flushSync();
+      p2Info(TAG, `cached needs saved (${needs.toChips().length} chips, ${cleanMemories.length} memories)`);
+    } catch (err) {
+      const bizErr: BusinessError = err as BusinessError;
+      p2Warn(TAG, `saveCachedNeeds failed: code=${bizErr.code} msg=${bizErr.message}`);
+    }
+  }
+
+  static loadCachedNeeds(ctx: common.Context): TripNeeds | null {
+    try {
+      preferences.removePreferencesFromCacheSync(ctx, { name: NEEDS_CACHE_PREFS });
+      const store: preferences.Preferences = preferences.getPreferencesSync(ctx, { name: NEEDS_CACHE_PREFS });
+      const raw: string = store.getSync(KEY_CACHED_NEEDS, '') as string;
+      if (raw.length === 0) {
+        return null;
+      }
+      const parsed: CachedNeedsData = JSON.parse(raw) as CachedNeedsData;
+      const needs: TripNeeds = new TripNeeds();
+      if (typeof parsed.passengers === 'number' && parsed.passengers > 0 && parsed.passengers < 10) {
+        needs.passengers = Math.round(parsed.passengers);
+      }
+      needs.childSeat = parsed.childSeat === true;
+      needs.automatic = parsed.automatic === true;
+      needs.winter = parsed.winter === true;
+      needs.luggage = cleanText(parsed.luggage);
+      needs.destination = cleanText(parsed.destination);
+      needs.crossBorderCountry = cleanText(parsed.crossBorderCountry);
+      needs.pickupPlace = cleanText(parsed.pickupPlace);
+      needs.pickupTime = cleanText(parsed.pickupTime);
+      needs.returnTime = cleanText(parsed.returnTime);
+      const src: string = cleanText(parsed.source);
+      needs.source = src.length > 0 ? src : NEEDS_SOURCE_RULES;
+      needs.llmNote = cleanText(parsed.llmNote);
+      return needs;
+    } catch (err) {
+      const bizErr: BusinessError = err as BusinessError;
+      p2Warn(TAG, `loadCachedNeeds failed: code=${bizErr.code} msg=${bizErr.message}`);
+      return null;
+    }
+  }
+
+  static loadCachedMemories(ctx: common.Context): string[] {
+    try {
+      preferences.removePreferencesFromCacheSync(ctx, { name: NEEDS_CACHE_PREFS });
+      const store: preferences.Preferences = preferences.getPreferencesSync(ctx, { name: NEEDS_CACHE_PREFS });
+      const raw: string = store.getSync(KEY_CACHED_MEMORIES, '') as string;
+      if (raw.length === 0) {
+        return [];
+      }
+      const parsed: string[] = JSON.parse(raw) as string[];
+      if (!Array.isArray(parsed)) {
+        return [];
+      }
+      const memories: string[] = [];
+      for (const entry of parsed) {
+        if (typeof entry === 'string') {
+          const trimmed: string = entry.trim();
+          if (trimmed.length > 0) {
+            memories.push(trimmed);
+          }
+        }
+      }
+      return memories;
+    } catch (err) {
+      const bizErr: BusinessError = err as BusinessError;
+      p2Warn(TAG, `loadCachedMemories failed: code=${bizErr.code} msg=${bizErr.message}`);
+      return [];
     }
   }
 
@@ -344,7 +504,7 @@ export class LocalNeedsService {
     const lower: string = text.toLowerCase();
 
     needs.passengers = firstMatchNumber(text,
-      '(\\d+)\\s*(?:travellers|travelers|guests|people|persons|friends|pax|adults|personen|gäste|freunde)');
+      '(\\d+)\\s*(?:passengers|passagiere|travellers|travelers|guests|people|persons|friends|pax|adults|personen|gäste|freunde)');
     needs.childSeat = new RegExp('\\b(child|children|kid|kids|baby|toddler|kinder|kind|kindersitz)\\b', 'i')
       .test(text);
     needs.automatic = new RegExp('automatic|automatik|no manual', 'i').test(text);

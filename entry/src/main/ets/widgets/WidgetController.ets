@@ -9,6 +9,8 @@ import { BackendConfig } from '../common/BackendConfig';
 import { TripApi } from '../common/TripApi';
 import { SearchRequestProvider } from './SearchRequestProvider';
 import { ConfigOption, LiveViewData, TripState } from '../common/Types';
+import { CalendarService } from '../services/CalendarService';
+import { PermissionService } from '../services/PermissionService';
 import { LiveViewService } from './LiveViewService';
 
 const DOMAIN = 0x0002;
@@ -329,6 +331,7 @@ export class WidgetController {
     const api = new TripApi(config.baseUrl);
     let view: WidgetView;
     let confirmed = false;
+    let confirmedTrip: TripState | null = null;
     try {
       let trip: TripState;
       if (action === ACTION_SWAP) {
@@ -336,12 +339,24 @@ export class WidgetController {
       } else {
         trip = await api.confirm(sessionId);
         confirmed = true;
+        confirmedTrip = trip;
       }
       view = WidgetController.fromTrip(trip);
     } catch (err) {
       hilog.error(DOMAIN, TAG, 'Action %{public}s failed: %{public}s', action, JSON.stringify(err));
       view = WidgetController.cachedView(ctx);
       view.message = `${action === ACTION_SWAP ? 'Swap' : 'Confirm'} failed: ${WidgetController.errorText(err as Error)}`;
+    }
+    if (confirmed && confirmedTrip !== null &&
+      confirmedTrip.calendar_writeback !== undefined &&
+      confirmedTrip.calendar_writeback !== null &&
+      confirmedTrip.calendar_writeback.title.trim().length > 0 &&
+      PermissionService.isGranted('ohos.permission.WRITE_CALENDAR')) {
+      try {
+        await CalendarService.writeBack(ctx, confirmedTrip.calendar_writeback);
+      } catch (calErr) {
+        hilog.warn(DOMAIN, TAG, 'Widget calendar writeback failed: %{public}s', JSON.stringify(calErr));
+      }
     }
     await WidgetController.pushAll(ctx, view);
     if (confirmed) {
@@ -815,32 +830,44 @@ export class WidgetController {
     view.imgName = '';
     view.formImages = {};
     WidgetController.decorate(ctx, view);
-    if (imageUrl.startsWith('http') && !failedImageUrls.has(imageUrl)) {
-      const fd = await WidgetController.downloadImage(ctx, imageUrl);
-      if (fd >= 0) {
-        const key = `car_${Date.now()}`;
-        view.imgName = key;
-        view.formImages[key] = fd;
-      }
-    }
-    if (remember) {
-      TripSessionStore.write(ctx, KEY_LAST_VIEW, JSON.stringify(view));
-    }
+    let imageFile: fs.File | null = null;
     try {
-      await formProvider.updateForm(formId, WidgetController.toBindingData(view));
-    } catch (err) {
-      if ((err as BusinessError).code === ERR_FORM_NOT_EXIST) {
-        TripSessionStore.removeFormId(ctx, formId);
-        hilog.info(DOMAIN, TAG, 'Removed stale widget %{public}s', formId);
-        return;
+      if (imageUrl.startsWith('http') && !failedImageUrls.has(imageUrl)) {
+        imageFile = await WidgetController.downloadImage(ctx, imageUrl);
+        if (imageFile !== null) {
+          const key = `car_${Date.now()}`;
+          view.imgName = key;
+          view.formImages[key] = imageFile.fd;
+        }
       }
-      hilog.error(DOMAIN, TAG, 'updateForm %{public}s failed: %{public}s', formId, JSON.stringify(err));
+      if (remember) {
+        TripSessionStore.write(ctx, KEY_LAST_VIEW, JSON.stringify(view));
+      }
+      try {
+        await formProvider.updateForm(formId, WidgetController.toBindingData(view));
+      } catch (err) {
+        if ((err as BusinessError).code === ERR_FORM_NOT_EXIST) {
+          TripSessionStore.removeFormId(ctx, formId);
+          hilog.info(DOMAIN, TAG, 'Removed stale widget %{public}s', formId);
+          return;
+        }
+        hilog.error(DOMAIN, TAG, 'updateForm %{public}s failed: %{public}s', formId, JSON.stringify(err));
+      }
+    } finally {
+      if (imageFile !== null) {
+        try {
+          fs.closeSync(imageFile);
+        } catch (_e) {
+          // Ignore fd cleanup errors.
+        }
+      }
     }
   }
 
-  // Widgets cannot load network images directly; download to a temp file and pass its fd.
-  private static async downloadImage(ctx: common.Context, url: string): Promise<number> {
+  // Widgets cannot load network images directly; download to a single reusable temp file and pass its fd.
+  private static async downloadImage(ctx: common.Context, url: string): Promise<fs.File | null> {
     const req = http.createHttp();
+    let writeFile: fs.File | null = null;
     try {
       const resp = await req.request(url, {
         method: http.RequestMethod.GET,
@@ -851,17 +878,25 @@ export class WidgetController {
       if (resp.responseCode !== 200) {
         hilog.warn(DOMAIN, TAG, 'Car image HTTP %{public}d', resp.responseCode);
         failedImageUrls.add(url);
-        return -1;
+        return null;
       }
-      const path = `${ctx.tempDir}/widget_car_${Date.now()}.img`;
-      const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
-      fs.writeSync(file.fd, resp.result as ArrayBuffer);
-      fs.closeSync(file);
-      return fs.openSync(path, fs.OpenMode.READ_ONLY).fd;
+      const path = `${ctx.tempDir}/widget_car_latest.img`;
+      writeFile = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      fs.writeSync(writeFile.fd, resp.result as ArrayBuffer);
+      fs.closeSync(writeFile);
+      writeFile = null;
+      return fs.openSync(path, fs.OpenMode.READ_ONLY);
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'Car image download failed: %{public}s', JSON.stringify(err));
-      return -1;
+      return null;
     } finally {
+      if (writeFile !== null) {
+        try {
+          fs.closeSync(writeFile);
+        } catch (_e) {
+          // Ignore fd cleanup errors.
+        }
+      }
       req.destroy();
     }
   }
