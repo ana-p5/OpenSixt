@@ -7,6 +7,7 @@ This project uses AI-assisted development. Keep this document current and public
 | Model, agent, MCP server, or Agent Skill | Version or source | Role in the project |
 | --- | --- | --- |
 | [Tool name] | [Version/source] | [Ideation, implementation, review, testing, debugging, etc.] |
+| Claude Code (CLI agent) with Claude Opus 5.5 | Anthropic, model ID `claude-opus-5-5` | Person 2 (on-device context services): repo/instruction review, feature planning, implementation, build and lint |
 
 ## Important prompts and instructions
 
@@ -18,6 +19,8 @@ This project uses AI-assisted development. Keep this document current and public
 | Date | Tool/model | Request or task | Generated or changed | Human review and validation |
 | --- | --- | --- | --- | --- |
 | [YYYY-MM-DD] | [Tool/model] | [Prompt summary] | [Files/design/code] | [How it was checked] |
+| 2026-11-28 | Claude Code / Opus 5.5 | Person 2: review agent instructions; plan the on-device context services and which parts are real vs. mocked on an API 23 phone | Feature plan (calendar, photos + OCR, location/geofence, share receive, knock-to-share, `/v1/sense` orchestration); kit APIs and permissions checked against the installed SDK's API declarations | Plan reviewed and approved by Person 2; build checked with `hvigorw assembleHap` against the team's API 23 settings |
+| 2026-11-28 | Claude Code / Opus 5.5 | Person 2 step F0: typed service stubs for the team | `common/Types.ets` (verbatim copy of api_contract.md section 1); `services/*` stubs returning clearly labeled demo fixtures (`DemoFixtures.ets`, `ContextResult.simulated`); branch-only debug page `pages/DevServicesPage.ets` set as start page on `person2-services` | `hvigorw assembleHap` passes with no ArkTS warnings; `codelinter` reports no defects; not yet run on a device |
 
 ## Workflow
 
