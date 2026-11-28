@@ -106,7 +106,10 @@ export class LiveViewService {
             color: accent,
             backgroundColor: '#FF2A2C33',
             indicatorType: liveViewManager.IndicatorType.INDICATOR_TYPE_UP,
-            lineType: liveViewManager.LineType.LINE_TYPE_NORMAL_SOLID_LINE
+            // Rawfile images; nodeIcons is mandatory for the progress template.
+            indicatorIcon: 'sixt_capsule.png',
+            lineType: liveViewManager.LineType.LINE_TYPE_NORMAL_SOLID_LINE,
+            nodeIcons: ['lv_node_staged.png', 'lv_node_confirmed.png', 'lv_node_pickup.png']
           }
         },
         capsule: {
