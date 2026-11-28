@@ -23,20 +23,41 @@ const KEY_MOCK_SWAPPED = 'mock_swapped';
 const KEY_SEARCH_STATE = 'search_state';
 const KEY_SEARCH_STARTED = 'search_started';
 const KEY_SEARCH_ERROR = 'search_error';
+// SIMULATED ride state: the backend has no unlock / start-ride / end-ride endpoint yet
+// (digital_key.locked never changes), so these flags live on the device.
+const KEY_DEMO_RIDE_ENDED = 'demo_ride_ended';
+const KEY_DEMO_RIDE_STARTED = 'demo_ride_started';
 
 // One Tap search states shown on the widget.
 export const SEARCH_IDLE = 'idle';
 export const SEARCH_RUNNING = 'searching';
 export const SEARCH_FOUND = 'found';
 export const SEARCH_ERROR = 'error';
+// The found trip is over (return time passed, booking cancelled, or demo "End ride").
+export const SEARCH_ENDED = 'ended';
 // A search still "running" after this long was interrupted (e.g. process killed).
 const SEARCH_TIMEOUT_MS = 90000;
+
+// Agent stages shown on the One Tap widget while POST /v1/sense runs.
+// ANIMATION ONLY: the backend answers in one request and reports no live progress, so these
+// rotate on a timer. The real AI evidence (sources used, reasoning) is shown after the result.
+const AGENT_STAGES: string[] = [
+  'Reading your AI memory…',
+  'Checking your calendar…',
+  'Weather and route…',
+  'Comparing SIXT offers…',
+  'Picking your car…'
+];
+const AGENT_STAGE_MS = 1600;
 
 export const ACTION_CONFIRM = 'confirm';
 export const ACTION_SWAP = 'swap';
 export const ACTION_REFRESH = 'refresh';
 export const ACTION_ANIMATE = 'animate';
 export const ACTION_SEARCH = 'search';
+export const ACTION_RESET = 'reset';
+export const ACTION_START_RIDE = 'startride';
+export const ACTION_END_RIDE = 'endride';
 
 // Form names from form_config.json
 export const FORM_INTERACTIVE = 'SixthSenseKey';
@@ -55,6 +76,7 @@ export class WidgetView {
   totalPrice: string = '';
   pickupSummary: string = '';
   pickupAt: string = '';
+  returnAt: string = '';
   dateRange: string = '';
   primaryCta: string = '';
   upgradeHint: string = '';
@@ -66,6 +88,19 @@ export class WidgetView {
   bayHint: string = '';
   isWinter: boolean = false;
   searchState: string = SEARCH_IDLE;
+  // '' or 'riding' (car picked up, rental running)
+  ridePhase: string = '';
+  rideLeft: string = '';
+  agentStage: string = '';
+  // Backend TripState.live_view (staged / confirmed / self-healed texts)
+  liveActive: boolean = false;
+  liveCapsule: string = '';
+  liveTitle: string = '';
+  liveSubtitle: string = '';
+  liveBanner: string = '';
+  liveProgress: number = 0;
+  aiSignals: string = '';
+  aiReason: string = '';
   isMock: boolean = false;
   message: string = '';
   busy: boolean = false;
@@ -83,6 +118,7 @@ function copyView(src: WidgetView, dst: WidgetView): void {
   dst.totalPrice = src.totalPrice ?? '';
   dst.pickupSummary = src.pickupSummary ?? '';
   dst.pickupAt = src.pickupAt ?? '';
+  dst.returnAt = src.returnAt ?? '';
   dst.dateRange = src.dateRange ?? '';
   dst.primaryCta = src.primaryCta ?? '';
   dst.upgradeHint = src.upgradeHint ?? '';
@@ -94,6 +130,14 @@ function copyView(src: WidgetView, dst: WidgetView): void {
   dst.bayHint = src.bayHint ?? '';
   dst.isWinter = src.isWinter ?? false;
   dst.searchState = src.searchState ?? SEARCH_IDLE;
+  dst.aiSignals = src.aiSignals ?? '';
+  dst.liveActive = src.liveActive ?? false;
+  dst.liveCapsule = src.liveCapsule ?? '';
+  dst.liveTitle = src.liveTitle ?? '';
+  dst.liveSubtitle = src.liveSubtitle ?? '';
+  dst.liveBanner = src.liveBanner ?? '';
+  dst.liveProgress = src.liveProgress ?? 0;
+  dst.aiReason = src.aiReason ?? '';
   dst.isMock = src.isMock ?? false;
   dst.message = src.message ?? '';
 }
@@ -104,6 +148,8 @@ function copyView(src: WidgetView, dst: WidgetView): void {
 export class TripSessionStore {
   static read(ctx: common.Context, key: string, fallback: preferences.ValueType): preferences.ValueType {
     try {
+      // The app and widget processes each cache preferences; reload to see the other's writes.
+      preferences.removePreferencesFromCacheSync(ctx, { name: PREFS_NAME });
       return preferences.getPreferencesSync(ctx, { name: PREFS_NAME }).getSync(key, fallback);
     } catch (err) {
       hilog.error(DOMAIN, TAG, 'prefs read %{public}s failed: %{public}s', key, JSON.stringify(err));
@@ -113,6 +159,8 @@ export class TripSessionStore {
 
   static write(ctx: common.Context, key: string, value: preferences.ValueType): void {
     try {
+      // Reload before flushing so this process never overwrites keys written by the other process.
+      preferences.removePreferencesFromCacheSync(ctx, { name: PREFS_NAME });
       const p = preferences.getPreferencesSync(ctx, { name: PREFS_NAME });
       p.putSync(key, value);
       p.flushSync();
@@ -151,14 +199,21 @@ export class TripSessionStore {
     return TripSessionStore.getIds(ctx, KEY_LIVE_FORM_IDS);
   }
 
-  static addFormId(ctx: common.Context, formId: string, formName: string): void {
-    const ids = TripSessionStore.getFormIds(ctx).filter((id: string) => id !== formId);
-    ids.push(formId);
-    TripSessionStore.write(ctx, KEY_FORM_IDS, ids);
+  static addFormId(ctx: common.Context, formId: string, formName: string = ''): void {
+    if (formId.length === 0) {
+      return;
+    }
+    const ids = TripSessionStore.getFormIds(ctx);
+    if (!ids.includes(formId)) {
+      ids.push(formId);
+      TripSessionStore.write(ctx, KEY_FORM_IDS, ids);
+    }
     if (formName === FORM_INTERACTIVE) {
-      const live = TripSessionStore.getLiveFormIds(ctx).filter((id: string) => id !== formId);
-      live.push(formId);
-      TripSessionStore.write(ctx, KEY_LIVE_FORM_IDS, live);
+      const live = TripSessionStore.getLiveFormIds(ctx);
+      if (!live.includes(formId)) {
+        live.push(formId);
+        TripSessionStore.write(ctx, KEY_LIVE_FORM_IDS, live);
+      }
     }
   }
 
@@ -169,6 +224,11 @@ export class TripSessionStore {
       TripSessionStore.getLiveFormIds(ctx).filter((id: string) => id !== formId));
   }
 }
+
+// Image URLs that already failed in this process (e.g. HTTP 404), so we don't retry per widget.
+const failedImageUrls: Set<string> = new Set<string>();
+// FormKit error: the form id no longer exists (widget removed from the home screen).
+const ERR_FORM_NOT_EXIST = 16501001;
 
 export class WidgetController {
   // Last rendered view (without images) so a newly added widget shows something instantly.
@@ -207,6 +267,12 @@ export class WidgetController {
 
   // Render an already-known TripState on every widget (no network call except the car image).
   static async pushTrip(ctx: common.Context, trip: TripState): Promise<void> {
+    if (trip.session_id !== TripSessionStore.getString(ctx, KEY_SESSION_ID, '')) {
+      // A new trip from the app: One Tap shows it as found (not as a finished ride).
+      TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_FOUND);
+      TripSessionStore.write(ctx, KEY_DEMO_RIDE_ENDED, false);
+      TripSessionStore.write(ctx, KEY_DEMO_RIDE_STARTED, false);
+    }
     TripSessionStore.setSessionId(ctx, trip.session_id);
     await WidgetController.pushAll(ctx, WidgetController.fromTrip(trip));
   }
@@ -215,6 +281,18 @@ export class WidgetController {
   static async handleAction(ctx: common.Context, formId: string, action: string): Promise<void> {
     if (action === ACTION_REFRESH) {
       await WidgetController.refresh(ctx, formId);
+      return;
+    }
+    if (action === ACTION_START_RIDE) {
+      await WidgetController.startRideDemo(ctx);
+      return;
+    }
+    if (action === ACTION_END_RIDE) {
+      await WidgetController.endRideDemo(ctx);
+      return;
+    }
+    if (action === ACTION_RESET) {
+      await WidgetController.resetSearch(ctx);
       return;
     }
     if (action === ACTION_SEARCH) {
@@ -277,39 +355,43 @@ export class WidgetController {
       return;
     }
     TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_RUNNING);
+    TripSessionStore.write(ctx, KEY_DEMO_RIDE_ENDED, false);
+    TripSessionStore.write(ctx, KEY_DEMO_RIDE_STARTED, false);
     TripSessionStore.write(ctx, KEY_SEARCH_STARTED, Date.now());
     TripSessionStore.write(ctx, KEY_SEARCH_ERROR, '');
     const searching = WidgetController.cachedView(ctx);
     searching.message = '';
+    searching.agentStage = AGENT_STAGES[0];
     await WidgetController.pushAll(ctx, searching, false);
+    let stage = 0;
+    const ticker = setInterval(() => {
+      stage = Math.min(stage + 1, AGENT_STAGES.length - 1);
+      searching.agentStage = AGENT_STAGES[stage];
+      WidgetController.pushAll(ctx, searching, false);
+    }, AGENT_STAGE_MS);
 
     const config = BackendConfig.load(ctx);
     const started = Date.now();
     try {
       let view: WidgetView;
-      let liveData: LiveViewData;
       if (config.useMock) {
         // MOCK: no backend configured; pretend the agent searched for a moment.
         await new Promise<void>((resolve: () => void) => setTimeout(resolve, 2500));
         TripSessionStore.write(ctx, KEY_MOCK_STATUS, 'staged');
         TripSessionStore.write(ctx, KEY_MOCK_SWAPPED, false);
         view = WidgetController.mockView(ctx);
-        liveData = WidgetController.mockLiveView();
       } else {
         const request = await SearchRequestProvider.build(ctx, config.fastMock);
         const trip = await new TripApi(config.baseUrl).sense(request);
         TripSessionStore.setSessionId(ctx, trip.session_id);
         view = WidgetController.fromTrip(trip);
-        liveData = trip.live_view;
       }
+      clearInterval(ticker);
       TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_FOUND);
       hilog.info(DOMAIN, TAG, 'One Tap search found %{public}s in %{public}d ms', view.carTitle, Date.now() - started);
       await WidgetController.pushAll(ctx, view);
-      // Best effort: the system usually only allows starting a Live View while the app is in
-      // the foreground, so WidgetLaunch starts it again when the user opens the booking.
-      const lv = await LiveViewService.startOrUpdateLiveView(ctx, liveData);
-      hilog.info(DOMAIN, TAG, 'Live View from widget: %{public}s', lv.message);
     } catch (err) {
+      clearInterval(ticker);
       const text = WidgetController.errorText(err as Error);
       hilog.error(DOMAIN, TAG, 'One Tap search failed after %{public}d ms: %{public}s', Date.now() - started, text);
       TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_ERROR);
@@ -322,8 +404,112 @@ export class WidgetController {
   // Demo helper: put One Tap back to "Find my car" (does not touch the backend trip).
   static async resetSearch(ctx: common.Context): Promise<void> {
     TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_IDLE);
+    TripSessionStore.write(ctx, KEY_DEMO_RIDE_ENDED, false);
+    TripSessionStore.write(ctx, KEY_DEMO_RIDE_STARTED, false);
     TripSessionStore.write(ctx, KEY_SEARCH_ERROR, '');
     await WidgetController.pushAll(ctx, WidgetController.cachedView(ctx), false);
+  }
+
+  // DEMO: start the ride now (as if the car was picked up), so the Live View shows "on the road".
+  static async startRideDemo(ctx: common.Context): Promise<void> {
+    TripSessionStore.write(ctx, KEY_DEMO_RIDE_STARTED, true);
+    TripSessionStore.write(ctx, KEY_DEMO_RIDE_ENDED, false);
+    await WidgetController.pushAll(ctx, WidgetController.cachedView(ctx), false);
+  }
+
+  // Keep the Live View in step with the trip: searching -> found -> booked -> on the road ->
+  // (self-healed) -> ride over. Called after every widget update, from the app or the widget.
+  static async syncLiveView(ctx: common.Context, view: WidgetView): Promise<void> {
+    const state = view.searchState;
+    const car = view.carTitle;
+    if (state === SEARCH_RUNNING) {
+      await LiveViewService.startOrUpdateLiveView(ctx, WidgetController.live('SIXT · Searching',
+        'Finding your car', view.agentStage.length > 0 ? view.agentStage : 'Your AI agent is at work', 10, ''));
+      return;
+    }
+    if (state === SEARCH_ENDED) {
+      const cancelled = view.status === 'cancelled';
+      await LiveViewService.stopLiveView(ctx, WidgetController.live(
+        cancelled ? 'SIXT · Cancelled' : 'SIXT · Ride over', cancelled ? 'Booking cancelled' : 'Ride is over',
+        cancelled ? car : `Thanks for driving the ${car}`, 100, ''));
+      return;
+    }
+    if (!view.hasTrip || state === SEARCH_IDLE || state === SEARCH_ERROR) {
+      if (!view.hasTrip || state === SEARCH_IDLE) {
+        await LiveViewService.stopLiveView(ctx);
+      }
+      return;
+    }
+    const pickup = WidgetController.parseTime(view.pickupAt);
+    const ret = WidgetController.parseTime(view.returnAt);
+    const now = Date.now();
+    const demoStarted = TripSessionStore.getBool(ctx, KEY_DEMO_RIDE_STARTED, false);
+    const onTheRoad = view.ridePhase === 'riding' && ret > 0 && now < ret;
+    if (onTheRoad) {
+      const start = demoStarted && pickup > now ? now : pickup;
+      const fraction = Math.max(0, Math.min(1, (now - start) / Math.max(1, ret - start)));
+      const left = WidgetController.duration(ret - now);
+      await LiveViewService.startOrUpdateLiveView(ctx, WidgetController.live(
+        `SIXT · ${left} left`, `${car} · on the road`,
+        `Return ${WidgetController.shortDate(view.returnAt)} · ${view.pickupSummary.split(' · ')[0]}`,
+        85 + 15 * fraction, view.liveBanner));
+      return;
+    }
+    if (view.liveActive) {
+      await LiveViewService.startOrUpdateLiveView(ctx, WidgetController.live(view.liveCapsule, view.liveTitle,
+        view.liveSubtitle, view.liveProgress, view.liveBanner));
+    }
+  }
+
+  private static live(capsule: string, title: string, subtitle: string, progress: number, banner: string): LiveViewData {
+    const data: LiveViewData = {
+      active: true,
+      capsule_text: capsule,
+      title: title,
+      subtitle: subtitle,
+      progress_percent: progress,
+      alert_banner: banner
+    };
+    return data;
+  }
+
+  private static parseTime(value: string): number {
+    const m = new RegExp('^(\\d{4})-(\\d{2})-(\\d{2})[ T](\\d{2}):(\\d{2})').exec(value ?? '');
+    if (!m) {
+      return 0;
+    }
+    return new Date(Number.parseInt(m[1]), Number.parseInt(m[2]) - 1, Number.parseInt(m[3]),
+      Number.parseInt(m[4]), Number.parseInt(m[5])).getTime();
+  }
+
+  private static duration(ms: number): string {
+    const mins = Math.max(0, Math.floor(ms / 60000));
+    const days = Math.floor(mins / 1440);
+    const hours = Math.floor((mins % 1440) / 60);
+    return days > 0 ? `${days}d ${hours}h` : `${hours}h ${mins % 60}m`;
+  }
+
+  // DEMO: mark the current ride as finished without waiting for its return time.
+  static async endRideDemo(ctx: common.Context): Promise<void> {
+    TripSessionStore.write(ctx, KEY_DEMO_RIDE_ENDED, true);
+    await WidgetController.pushAll(ctx, WidgetController.cachedView(ctx), false);
+  }
+
+  // A found trip is over when its return time has passed, it was cancelled, or the demo ended it.
+  private static rideOver(ctx: common.Context, view: WidgetView): boolean {
+    if (!view.hasTrip) {
+      return false;
+    }
+    if (view.status === 'cancelled' || TripSessionStore.getBool(ctx, KEY_DEMO_RIDE_ENDED, false)) {
+      return true;
+    }
+    const m = new RegExp('^(\\d{4})-(\\d{2})-(\\d{2})[ T](\\d{2}):(\\d{2})').exec(view.returnAt ?? '');
+    if (!m) {
+      return false;
+    }
+    const end = new Date(Number.parseInt(m[1]), Number.parseInt(m[2]) - 1, Number.parseInt(m[3]),
+      Number.parseInt(m[4]), Number.parseInt(m[5])).getTime();
+    return Date.now() > end;
   }
 
   // Current One Tap state; a search left "running" too long is reported as an error.
@@ -342,9 +528,64 @@ export class WidgetController {
 
   // Play the API 20 interactive-widget animation on every "SIXT Key" widget.
   static async animateLiveForms(ctx: common.Context): Promise<void> {
-    for (const formId of TripSessionStore.getLiveFormIds(ctx)) {
+    const liveIds = await WidgetController.resolveLiveFormIds(ctx);
+    for (const formId of liveIds) {
       await WidgetController.requestOverflow(formId);
     }
+  }
+
+  // Merge FormKit's authoritative list of pinned widgets with stored IDs so widgets still update
+  // even if preferences were cleared or an app upgrade skipped onAddForm.
+  private static async resolveFormIds(ctx: common.Context): Promise<string[]> {
+    const merged: string[] = [];
+    const seen: Set<string> = new Set<string>();
+    const addUnique = (id: string): void => {
+      if (id.length > 0 && !seen.has(id)) {
+        seen.add(id);
+        merged.push(id);
+      }
+    };
+    try {
+      const infos: formInfo.RunningFormInfo[] = await formProvider.getPublishedRunningFormInfos();
+      for (const info of infos) {
+        addUnique(info.formId);
+        TripSessionStore.addFormId(ctx, info.formId, info.formName);
+      }
+    } catch (e) {
+      const err = e as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'getPublishedRunningFormInfos fallback: %{public}d %{public}s', err.code, err.message);
+    }
+    for (const id of TripSessionStore.getFormIds(ctx)) {
+      addUnique(id);
+    }
+    return merged;
+  }
+
+  private static async resolveLiveFormIds(ctx: common.Context): Promise<string[]> {
+    const merged: string[] = [];
+    const seen: Set<string> = new Set<string>();
+    const addUnique = (id: string): void => {
+      if (id.length > 0 && !seen.has(id)) {
+        seen.add(id);
+        merged.push(id);
+      }
+    };
+    try {
+      const infos: formInfo.RunningFormInfo[] = await formProvider.getPublishedRunningFormInfos();
+      for (const info of infos) {
+        if (info.formName === FORM_INTERACTIVE) {
+          addUnique(info.formId);
+          TripSessionStore.addFormId(ctx, info.formId, info.formName);
+        }
+      }
+    } catch (e) {
+      const err = e as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'getPublishedRunningFormInfos (live) fallback: %{public}d %{public}s', err.code, err.message);
+    }
+    for (const id of TripSessionStore.getLiveFormIds(ctx)) {
+      addUnique(id);
+    }
+    return merged;
   }
 
   // Ask the system to render the widget's LiveFormExtensionAbility page beyond the card frame.
@@ -410,6 +651,7 @@ export class WidgetController {
     view.totalPrice = card.total_price;
     view.pickupSummary = card.pickup_summary;
     view.pickupAt = trip.pickup_at;
+    view.returnAt = trip.return_at;
     view.dateRange = `${WidgetController.shortDate(trip.pickup_at)} → ${WidgetController.shortDate(trip.return_at)}`;
     view.primaryCta = card.primary_cta;
     view.upgradeHint = card.upgrade_hint;
@@ -428,6 +670,21 @@ export class WidgetController {
     WidgetController.selectedLabels(trip.addons, chosen);
     view.addonsLabel = chosen.join(' · ');
     view.bayHint = trip.digital_key ? trip.digital_key.bay_hint : '';
+    // AI evidence from the backend: privacy-filtered signals the agent used, and its reasoning.
+    if (trip.privacy) {
+      const tokens = (trip.privacy.tokens_shared ?? []).slice(0, 4).join(' · ');
+      view.aiSignals = `${trip.privacy.raw_items_scanned} signals · ${trip.privacy.pii_leaked} PII` +
+        (tokens.length > 0 ? ` · ${tokens}` : '');
+    }
+    view.aiReason = trip.why_car ?? '';
+    if (trip.live_view) {
+      view.liveActive = trip.live_view.active;
+      view.liveCapsule = trip.live_view.capsule_text;
+      view.liveTitle = trip.live_view.title;
+      view.liveSubtitle = trip.live_view.subtitle;
+      view.liveBanner = trip.live_view.alert_banner;
+      view.liveProgress = trip.live_view.progress_percent;
+    }
     view.isMock = trip.mode === 'fast_mock';
     view.imgName = card.car_image_url; // replaced by a local image key in push()
     return view;
@@ -482,6 +739,7 @@ export class WidgetController {
     view.totalPrice = swapped ? '707.08 EUR' : '358.08 EUR';
     view.pickupSummary = 'MUC Airport · Thu 19:00';
     view.pickupAt = '2026-12-03 19:00';
+    view.returnAt = '2026-12-06 18:00';
     view.dateRange = 'Dec 3 19:00 → Dec 6 18:00';
     view.primaryCta = confirmed ? 'Unlock Key' : 'Confirm';
     view.upgradeHint = (swapped || confirmed) ? '' : 'Swap to Porsche Cayenne?';
@@ -492,18 +750,62 @@ export class WidgetController {
     view.addonsLabel = 'All Inclusive Protection · Ski rack · Snow chains';
     view.bayHint = confirmed ? 'MUC T2 · Deck P20 · Bay 14' : '';
     view.isWinter = true;
+    view.aiSignals = '9 signals · 0 PII · MUC Airport · 4 pax · Ski gear';
+    view.aiReason = '4 seats, room for ski gear, automatic only.';
+    view.liveActive = true;
+    view.liveCapsule = confirmed ? 'SIXT · Bay 14' : 'SIXT · Staged 19:00';
+    view.liveTitle = `${view.carTitle} ${confirmed ? 'Ready' : 'Staged'}`;
+    view.liveSubtitle = `MUC Airport · 19:00 · ${view.totalPrice}`;
+    view.liveProgress = confirmed ? 85 : 50;
     return view;
   }
 
   private static async pushAll(ctx: common.Context, view: WidgetView, remember: boolean = true): Promise<void> {
+    // A "searching" animation frame that arrives after the search finished must not overwrite
+    // the result on the widgets or the Live View.
+    if (view.agentStage.length > 0 && WidgetController.searchState(ctx) !== SEARCH_RUNNING) {
+      return;
+    }
+    const formIds = await WidgetController.resolveFormIds(ctx);
     const imageUrl = view.imgName;
-    for (const formId of TripSessionStore.getFormIds(ctx)) {
+    for (const formId of formIds) {
       view.imgName = imageUrl;
       await WidgetController.push(ctx, formId, view, remember);
     }
-    if (TripSessionStore.getFormIds(ctx).length === 0) {
+    hilog.info(DOMAIN, TAG, 'pushAll updated %{public}d widget(s)', formIds.length);
+    if (formIds.length === 0) {
+      WidgetController.decorate(ctx, view);
+    }
+    await WidgetController.syncLiveView(ctx, view);
+    if (remember && formIds.length === 0) {
       view.imgName = '';
       TripSessionStore.write(ctx, KEY_LAST_VIEW, JSON.stringify(view));
+    }
+  }
+
+  // Derive the One Tap / ride state shown on widgets and the Live View from stored flags.
+  private static decorate(ctx: common.Context, view: WidgetView): void {
+    view.searchState = WidgetController.searchState(ctx);
+    if ((view.searchState === SEARCH_FOUND || view.searchState === SEARCH_ENDED) &&
+      WidgetController.rideOver(ctx, view)) {
+      if (view.searchState !== SEARCH_ENDED) {
+        TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_ENDED);
+      }
+      view.searchState = SEARCH_ENDED;
+    }
+    view.ridePhase = '';
+    view.rideLeft = '';
+    if (view.searchState === SEARCH_FOUND && view.status === 'confirmed') {
+      const ret = WidgetController.parseTime(view.returnAt);
+      const pickup = WidgetController.parseTime(view.pickupAt);
+      const started = TripSessionStore.getBool(ctx, KEY_DEMO_RIDE_STARTED, false) || (pickup > 0 && Date.now() >= pickup);
+      if (started && ret > Date.now()) {
+        view.ridePhase = 'riding';
+        view.rideLeft = `${WidgetController.duration(ret - Date.now())} left`;
+      }
+    }
+    if (view.searchState === SEARCH_ERROR) {
+      view.message = TripSessionStore.getString(ctx, KEY_SEARCH_ERROR, '');
     }
   }
 
@@ -512,11 +814,8 @@ export class WidgetController {
     const imageUrl = view.imgName;
     view.imgName = '';
     view.formImages = {};
-    view.searchState = WidgetController.searchState(ctx);
-    if (view.searchState === SEARCH_ERROR) {
-      view.message = TripSessionStore.getString(ctx, KEY_SEARCH_ERROR, '');
-    }
-    if (imageUrl.startsWith('http')) {
+    WidgetController.decorate(ctx, view);
+    if (imageUrl.startsWith('http') && !failedImageUrls.has(imageUrl)) {
       const fd = await WidgetController.downloadImage(ctx, imageUrl);
       if (fd >= 0) {
         const key = `car_${Date.now()}`;
@@ -530,6 +829,11 @@ export class WidgetController {
     try {
       await formProvider.updateForm(formId, WidgetController.toBindingData(view));
     } catch (err) {
+      if ((err as BusinessError).code === ERR_FORM_NOT_EXIST) {
+        TripSessionStore.removeFormId(ctx, formId);
+        hilog.info(DOMAIN, TAG, 'Removed stale widget %{public}s', formId);
+        return;
+      }
       hilog.error(DOMAIN, TAG, 'updateForm %{public}s failed: %{public}s', formId, JSON.stringify(err));
     }
   }
@@ -546,6 +850,7 @@ export class WidgetController {
       });
       if (resp.responseCode !== 200) {
         hilog.warn(DOMAIN, TAG, 'Car image HTTP %{public}d', resp.responseCode);
+        failedImageUrls.add(url);
         return -1;
       }
       const path = `${ctx.tempDir}/widget_car_${Date.now()}.img`;
