@@ -1,4 +1,4 @@
-import { abilityAccessCtrl, bundleManager, common, Permissions } from '@kit.AbilityKit';
+import { abilityAccessCtrl, bundleManager, common, PermissionRequestResult, Permissions } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { p2Error, p2Info, p2Warn } from './P2Log';
 
@@ -87,7 +87,7 @@ export class PermissionService {
 
     try {
       const atManager: abilityAccessCtrl.AtManager = abilityAccessCtrl.createAtManager();
-      const result: abilityAccessCtrl.PermissionRequestResult =
+      const result: PermissionRequestResult =
         await atManager.requestPermissionsFromUser(uiCtx, missing);
       let allGranted: boolean = result.authResults.length === missing.length;
       for (let i: number = 0; i < result.authResults.length; i++) {
