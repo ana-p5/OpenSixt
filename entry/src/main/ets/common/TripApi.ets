@@ -1,5 +1,5 @@
 import { http } from '@kit.NetworkKit';
-import { ApiError, ConfirmRequest, CopilotRequest, HealRequest, SenseRequest, TripState } from './Types';
+import { ApiError, CancelRequest, HealthResponse, ConfirmRequest, CopilotRequest, HealRequest, SenseRequest, TripState } from './Types';
 
 const TIMEOUT_MS = 30000;
 
@@ -18,6 +18,12 @@ export class TripApi {
 
   constructor(baseUrl: string) {
     this.baseUrl = baseUrl;
+  }
+
+  // GET /v1/health
+  async health(): Promise<HealthResponse> {
+    const text = await this.raw(http.RequestMethod.GET, '/v1/health', '');
+    return JSON.parse(text) as HealthResponse;
   }
 
   // GET /v1/trip/{session_id}
@@ -53,6 +59,12 @@ export class TripApi {
     return this.call(http.RequestMethod.POST, '/v1/heal', JSON.stringify(body));
   }
 
+  // POST /v1/cancel: confirm=false previews the fee, confirm=true cancels the booking.
+  cancel(sessionId: string, confirm: boolean): Promise<TripState> {
+    const body: CancelRequest = { session_id: sessionId, confirm: confirm };
+    return this.call(http.RequestMethod.POST, '/v1/cancel', JSON.stringify(body));
+  }
+
   // POST /v1/copilot with swap_offer_id (widget "Swap" action)
   swap(sessionId: string, offerId: string): Promise<TripState> {
     const body: CopilotRequest = {
@@ -68,6 +80,11 @@ export class TripApi {
   }
 
   private async call(method: http.RequestMethod, path: string, body: string): Promise<TripState> {
+    const text = await this.raw(method, path, body);
+    return JSON.parse(text) as TripState;
+  }
+
+  private async raw(method: http.RequestMethod, path: string, body: string): Promise<string> {
     const req = http.createHttp();
     try {
       const options: http.HttpRequestOptions = {
@@ -91,7 +108,7 @@ export class TripApi {
         }
         throw new TripApiError(resp.responseCode, message);
       }
-      return JSON.parse(text) as TripState;
+      return text;
     } finally {
       req.destroy();
     }

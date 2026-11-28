@@ -23,6 +23,7 @@ This project uses AI-assisted development. Keep this document current and public
 | 2026-11-28 | Claude Code (Opus 5.5) | Init git repo, push scaffolding | `.gitignore` additions (signing material, macOS) | User confirmed push to GitHub |
 | 2026-11-28 | Claude Code (Opus 5.5) | FormKit home-screen widget driven by `GET /v1/trip/{session_id}` | `common/Types.ets`, `common/TripApi.ets`, `common/BackendConfig.ets`, `widgets/*`, `form_config.json`, `module.json5` (form extension + INTERNET) | `devecocli build` passes; installed on DevEco emulator "Phone API24"; `bm dump` shows form extension registered. Widget rendering and tap actions not yet verified on the home screen |
 | 2026-11-28 | Claude Code (Opus 5.5) | Rename app to SIXT; implement all widget variants and Live View | 2×2, 4×4, API 20 interactive (LiveForm) widgets, `WidgetUpdater`, `LiveViewService`, surfaces test panel, `TripApi.senseDemo/heal` | `devecocli build` passes; installed on DevEco emulator; both form and liveForm extensions registered (`bm dump`); 2×4 widget seen rendering live backend data on home screen. 2×2/4×4/interactive widgets and Live View not yet checked by the user |
+| 2026-11-28 | Claude Code (Opus 5.5) | Connect the app to the team backend | Runtime backend URL / `fast_mock` overrides, `TripApi.health/cancel`, full-flow test panel | Contract check script ran all 8 v1 endpoints (fast_mock): every response matched `Types.ets` exactly (no missing/extra keys), 404 for unknown session. App built and installed; in-app flow not yet exercised by the user |
 
 ## Workflow
 
@@ -44,7 +45,9 @@ This project uses AI-assisted development. Keep this document current and public
 
 ## Known limitations
 
-- On 2026-11-28 the team backend did not serve `/v1/*` routes yet (404), so the widget runs on a clearly labelled local MOCK `TripState` (`use_mock: true`) until they exist.
+- Early on 2026-11-28 the team backend did not serve `/v1/*` yet, so widgets used a labelled local MOCK `TripState`; the backend now serves all routes. Trips staged with `fast_mock: true` are labelled MOCK DATA on the widgets.
+- The DevEco emulator rejects API 20 interactive-widget overflow (error 801); an in-card animation is used as fallback.
+- Backend car image URLs currently return 404; widgets fall back to a bundled car illustration.
 
 ## Lessons learned
 

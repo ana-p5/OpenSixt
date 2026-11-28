@@ -11,6 +11,8 @@ HarmonyOS app (API 20+, targets 6.1.1(24)) for the team's "SIXT Sixth Sense" tri
    - `base_url`: backend base URL (e.g. the current tunnel URL; never commit it)
    - `demo_session_id`: optional session to show before the app has staged one
    - `use_mock`: `true` renders a local **MOCK** trip (labelled "MOCK DATA" on the widget) instead of calling the backend
+   - `fast_mock` (optional, default `true`): sent with `POST /v1/sense`; `false` uses the live SIXT Stage MCP
+   - The backend URL and `fast_mock` can also be changed at runtime in the app's test panel (stored on the device, no rebuild), e.g. when the cloudflared tunnel URL changes.
 2. Build and install:
    ```bash
    devecocli build
@@ -34,7 +36,7 @@ HarmonyOS app (API 20+, targets 6.1.1(24)) for the team's "SIXT Sixth Sense" tri
 - App integration (Person 4): `WidgetUpdater.pushTripToWidget(ctx, trip)` on every `TripState` change and `LiveViewService.startOrUpdateLiveView(ctx, trip.live_view)` (app must be in the foreground to start a Live View).
 - Live View has no car-rental scenario; it uses `PICK_UP`. Release use needs AGC approval (mainland China only); it works locally for development.
 - The interactive widget animation only runs on devices that support it (others return error 801 and keep the normal widget).
-- `pages/Index.ets` temporarily shows `SurfacesTestPanel` (stage trip, reload, confirm, flight delay, stop Live View) until Person 4's screens land.
+- `pages/Index.ets` temporarily shows `SurfacesTestPanel` until Person 4's screens land: backend URL + `fast_mock` toggle, and buttons for sense → swap → confirm → heal → two-step cancel against the team backend, each pushing the result to all widgets and the Live View.
 
 ## Development platform issues
 
