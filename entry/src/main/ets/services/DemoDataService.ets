@@ -9,27 +9,16 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { calendarManager } from '@kit.CalendarKit';
 import { fileIo, fileUri } from '@kit.CoreFileKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
-import { CalendarEventInput } from '../common/Types';
-import { CalendarService } from './CalendarService';
-import { demoCalendarEvents } from './DemoFixtures';
 import { p2Error, p2Info } from './P2Log';
 import { CALENDAR_PERMISSIONS, PermissionService } from './PermissionService';
-import { ShareService } from './ShareService';
 
 const TAG: string = 'DemoData';
 
-// Fictional screenshots bundled in resources/rawfile/demo/ (each marked "DEMO DATA - NOT REAL").
-const DEMO_PHOTOS: string[] = ['demo_boarding_pass', 'demo_chalet_booking', 'demo_trip_note'];
-
+// Fictional screenshots live in resources/rawfile/demo/ (each marked "DEMO DATA - NOT REAL");
+// test profiles (TripProfiles.ets) say which ones to save.
 export class DemoDataService {
-  // Writes the demo trip event(s) into the real calendar. Returns how many were written.
-  static async addCalendarEvents(ctx: common.UIAbilityContext): Promise<number> {
-    PermissionService.setContext(ctx);
-    return CalendarService.seedDemoEvents(ctx);
-  }
-
-  // Deletes every calendar event whose title matches a demo event. Returns how many were deleted.
-  static async removeCalendarEvents(ctx: common.UIAbilityContext): Promise<number> {
+  // Deletes every calendar event with one of these exact titles. Returns how many were deleted.
+  static async removeCalendarEvents(ctx: common.UIAbilityContext, titles: string[]): Promise<number> {
     const granted: boolean = await PermissionService.ensurePermissions(CALENDAR_PERMISSIONS, ctx);
     if (!granted) {
       throw new Error('calendar permission denied');
@@ -37,13 +26,12 @@ export class DemoDataService {
     let deleted: number = 0;
     try {
       const calendar: calendarManager.Calendar = await calendarManager.getCalendarManager(ctx).getCalendar();
-      for (const demo of demoCalendarEvents()) {
-        const ev: CalendarEventInput = demo;
+      for (const title of titles) {
         const found: calendarManager.Event[] =
-          await calendar.getEvents(calendarManager.EventFilter.filterByTitle(ev.title), ['id', 'title']);
+          await calendar.getEvents(calendarManager.EventFilter.filterByTitle(title), ['id', 'title']);
         const ids: number[] = [];
         for (const e of found) {
-          if (e.id !== undefined && e.title === ev.title) {
+          if (e.id !== undefined && e.title === title) {
             ids.push(e.id);
           }
         }
@@ -63,14 +51,14 @@ export class DemoDataService {
 
   // Copies the bundled demo screenshots into the app sandbox (the save dialog
   // needs file URIs). Returns their URIs.
-  private static writeSandboxCopies(ctx: common.UIAbilityContext): string[] {
+  private static writeSandboxCopies(ctx: common.UIAbilityContext, names: string[]): string[] {
     const dir: string = `${ctx.filesDir}/demo`;
     const uris: string[] = [];
     try {
       if (!fileIo.accessSync(dir)) {
         fileIo.mkdirSync(dir);
       }
-      for (const name of DEMO_PHOTOS) {
+      for (const name of names) {
         const bytes: Uint8Array = ctx.resourceManager.getRawFileContentSync(`demo/${name}.png`);
         const path: string = `${dir}/${name}.png`;
         const file: fileIo.File =
@@ -89,10 +77,10 @@ export class DemoDataService {
 
   // Shows the system "save to gallery" dialog for the demo screenshots and
   // writes the confirmed ones. Returns how many photos were saved.
-  static async savePhotosToGallery(ctx: common.UIAbilityContext): Promise<number> {
-    const srcUris: string[] = DemoDataService.writeSandboxCopies(ctx);
+  static async savePhotosToGallery(ctx: common.UIAbilityContext, names: string[]): Promise<number> {
+    const srcUris: string[] = DemoDataService.writeSandboxCopies(ctx, names);
     const configs: photoAccessHelper.PhotoCreationConfig[] = [];
-    for (const name of DEMO_PHOTOS) {
+    for (const name of names) {
       configs.push({
         title: name,
         fileNameExtension: 'png',
@@ -127,7 +115,7 @@ export class DemoDataService {
         DemoDataService.closeQuietly(dest);
       }
     }
-    p2Info(TAG, `saved ${saved}/${DEMO_PHOTOS.length} demo photo(s) to the gallery`);
+    p2Info(TAG, `saved ${saved}/${names.length} demo photo(s) to the gallery`);
     return saved;
   }
 
@@ -141,10 +129,5 @@ export class DemoDataService {
       const e: BusinessError = err as BusinessError;
       p2Error(TAG, `closing file failed: code=${e.code}`);
     }
-  }
-
-  // Adds the demo shared booking (as if shared into the app from mail).
-  static addSharedBooking(): void {
-    ShareService.injectDemoShare();
   }
 }

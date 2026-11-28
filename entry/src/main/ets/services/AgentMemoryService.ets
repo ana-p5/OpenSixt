@@ -40,10 +40,10 @@ export class AgentMemoryService {
     return AgentMemoryService.simulated && AgentMemoryService.items.length > 0;
   }
 
-  // SIMULATED: injects demo third-party AI agent memories for emulator/stage demos.
-  static injectDemoMemories(): void {
+  // SIMULATED: injects demo third-party AI agent memories (default: ski demo; test profiles pass their own).
+  static injectDemoMemories(memories: string[] = demoAgentMemories()): void {
     p2Warn(TAG, 'SIMULATED agent memories injected');
-    AgentMemoryService.items = demoAgentMemories();
+    AgentMemoryService.items = memories.slice();
     AgentMemoryService.simulated = true;
   }
 

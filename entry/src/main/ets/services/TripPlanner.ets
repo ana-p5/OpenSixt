@@ -8,6 +8,7 @@ import { MediaVisionService } from './MediaVisionService';
 import { p2Error, p2Info, p2Warn } from './P2Log';
 import { PermissionService } from './PermissionService';
 import { FirewallResult, PrivacyFirewall, PrivacyFirewallOptions } from './PrivacyFirewall';
+import { TripProfileService } from './TripProfiles';
 
 const TAG: string = 'Planner';
 const PHOTO_LIBRARY_PERMISSION: Permissions[] = ['ohos.permission.READ_IMAGEVIDEO'];
@@ -37,7 +38,7 @@ export class TripPlanner {
   private static async collectPhotos(ctx: common.UIAbilityContext): Promise<void> {
     const granted: boolean = await PermissionService.ensurePermissions(PHOTO_LIBRARY_PERMISSION, ctx);
     if (granted) {
-      await MediaVisionService.scanRecentLibrary(ctx);
+      await MediaVisionService.scanRecentLibrary(ctx, TripProfileService.activeTag(ctx));
       return;
     }
     p2Info(TAG, `no full photo access; using ${MediaVisionService.picked().length} photo(s) added by the user`);

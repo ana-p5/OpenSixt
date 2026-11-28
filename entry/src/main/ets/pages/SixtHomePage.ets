@@ -22,16 +22,15 @@ import {
   COLOR_TEXT_PRIMARY,
   COLOR_TEXT_SECONDARY
 } from '../components/Theme';
-import { AgentMemoryService } from '../services/AgentMemoryService';
 import { CalendarService } from '../services/CalendarService';
 import { ContextResult } from '../services/ContextResult';
 import { ContinuationService } from '../services/ContinuationService';
-import { DemoDataService } from '../services/DemoDataService';
 import { HealAlertService } from '../services/HealAlertService';
 import { MediaVisionService } from '../services/MediaVisionService';
 import { p2Error, p2Info, p2Warn } from '../services/P2Log';
 import { ShareService } from '../services/ShareService';
 import { TripPlanner, TripPlanResult } from '../services/TripPlanner';
+import { ProfileLoadResult, TripProfile, TripProfileService } from '../services/TripProfiles';
 import { TripWatchConfig, TripWatchService, WatchCheckReport } from '../services/TripWatchService';
 import { VoiceCoPilotService } from '../services/VoiceCoPilotService';
 import { LiveViewService } from '../widgets/LiveViewService';
@@ -95,7 +94,7 @@ struct SixtHomePage {
   @State showMenu: boolean = false;
   @State showFleetBrowse: boolean = false;
   @State photosRead: number = 0;
-  @State memoryCount: number = 0;
+  @State activeProfileId: string = ''; // loaded test profile ('' = none)
   @State backendUrl: string = '';
   @State fastMock: boolean = true;
   @State menuNote: string = '';
@@ -107,7 +106,7 @@ struct SixtHomePage {
     this.backendUrl = config.baseUrl;
     this.fastMock = config.fastMock;
     this.photosRead = MediaVisionService.picked().length;
-    this.memoryCount = AgentMemoryService.memories().length;
+    this.activeProfileId = TripProfileService.activeId(this.ctx());
 
     const launchSession: string = AppStorage.get<string>(KEY_WIDGET_SESSION) ?? '';
     if (launchSession.length > 0 && launchSession !== 'mock-session') {
@@ -457,24 +456,42 @@ struct SixtHomePage {
     this.menuNote = res.value.length > 0 ? `Read ${res.value.length} photo(s) locally` : 'No photo selected';
   }
 
-  private toggleAgentMemories(): void {
-    if (AgentMemoryService.memories().length > 0) {
-      AgentMemoryService.clear();
-      this.memoryCount = 0;
-      this.menuNote = 'AI memories cleared';
-    } else {
-      AgentMemoryService.injectDemoMemories();
-      this.memoryCount = AgentMemoryService.memories().length;
-      this.menuNote = `Loaded ${this.memoryCount} demo AI memories`;
+  // Test profiles: load one trip's fictional data into the real calendar, gallery, shares and AI memory.
+  // The menu closes and the screen goes back to "Get my car", so the tester runs it like a user.
+  private async loadProfile(profile: TripProfile): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+    this.menuNote = `Loading ${profile.name}…`;
+    try {
+      const res: ProfileLoadResult = await TripProfileService.load(this.ctx(), profile);
+      this.activeProfileId = profile.id;
+      this.photosRead = MediaVisionService.picked().length;
+      const missing: string[] = [];
+      if (!res.calendar) {
+        missing.push('no calendar');
+      }
+      if (res.photos < res.photosWanted) {
+        missing.push(`${res.photos}/${res.photosWanted} photos`);
+      }
+      this.activeTrip = null;
+      this.menuNote = '';
+      this.quietNote = `Test profile: ${profile.name}${missing.length > 0 ? ` (${missing.join(', ')})` : ''}`;
+      this.showMenu = false;
+    } catch (err) {
+      this.menuNote = `${profile.name} failed: ${(err as Error).message}`;
     }
   }
 
-  private async runMenuDemo(label: string, action: () => Promise<string>): Promise<void> {
-    this.menuNote = `${label}…`;
+  private async clearProfile(): Promise<void> {
+    this.menuNote = 'Clearing test profile…';
     try {
-      this.menuNote = await action();
+      const removed: number = await TripProfileService.clear(this.ctx());
+      this.activeProfileId = '';
+      this.photosRead = MediaVisionService.picked().length;
+      this.menuNote = `Test profile cleared (${removed} calendar event(s) removed; screenshots stay in Gallery)`;
     } catch (err) {
-      this.menuNote = `${label} failed: ${(err as Error).message}`;
+      this.menuNote = `Clearing failed: ${(err as Error).message}`;
     }
   }
 
@@ -870,6 +887,38 @@ struct SixtHomePage {
   }
 
   @Builder
+  profileRow(profile: TripProfile) {
+    Column({ space: 4 }) {
+      Row() {
+        Text(profile.name)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(COLOR_TEXT_PRIMARY)
+        Blank()
+        if (this.activeProfileId === profile.id) {
+          Text('Loaded')
+            .fontSize(11)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(COLOR_ORANGE)
+        }
+      }
+      .width('100%')
+      Text(profile.description)
+        .fontSize(12)
+        .fontColor(COLOR_MUTED)
+        .width('100%')
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+    .backgroundColor(COLOR_ELEVATED)
+    .borderRadius(16)
+    .border({ width: 1, color: this.activeProfileId === profile.id ? COLOR_ORANGE : COLOR_ELEVATED })
+    .onClick(() => {
+      this.loadProfile(profile);
+    })
+  }
+
+  @Builder
   overflowMenuOverlay() {
     Column() {
       Row() {
@@ -918,54 +967,40 @@ struct SixtHomePage {
             this.menuButton(`Add trip photos (${this.photosRead} read locally)`, false, () => {
               this.addPhotos();
             })
-            this.menuButton(
-              this.memoryCount > 0 ? `Clear AI memories (${this.memoryCount})` : 'Load demo AI memories',
-              false,
-              () => {
-                this.toggleAgentMemories();
-              }
-            )
             this.menuButton('Browse SIXT fleet', false, () => {
               this.showFleetBrowse = true;
             })
 
-            // Demo & Self-Heal triggers
-            Text('Demo & Self-Heal')
+            // Test profiles (fictional DEMO data through the real calendar and gallery)
+            Text('Test profiles')
               .fontSize(12)
               .fontColor(COLOR_MUTED)
               .width('100%')
               .margin({ top: 6 })
-            if (this.activeTrip !== null && this.activeTrip.status !== 'cancelled') {
-              this.menuButton('Simulate Flight Delay (+2h)', false, () => {
-                this.triggerSimulatedHeal('flight_delay', 'LH123 delayed +120m');
-              })
-              this.menuButton('Simulate Weather Alert', false, () => {
-                this.triggerSimulatedHeal('weather_alert', 'Heavy snowfall (-7°C) at St. Anton');
+            ForEach(TripProfileService.all(), (profile: TripProfile) => {
+              this.profileRow(profile)
+            }, (profile: TripProfile) => profile.id)
+            if (this.activeProfileId.length > 0) {
+              this.menuButton('Clear test profile', false, () => {
+                this.clearProfile();
               })
             }
-            this.menuButton('Add demo trip to calendar', false, () => {
-              this.runMenuDemo('Calendar', async (): Promise<string> => {
-                const n: number = await DemoDataService.addCalendarEvents(this.ctx());
-                return `Added ${n} demo calendar event(s)`;
-              });
-            })
-            this.menuButton('Save demo photos to gallery', false, () => {
-              this.runMenuDemo('Gallery', async (): Promise<string> => {
-                const n: number = await DemoDataService.savePhotosToGallery(this.ctx());
-                return `Saved ${n} demo photo(s)`;
-              });
-            })
-            this.menuButton('Add demo shared booking', false, () => {
-              DemoDataService.addSharedBooking();
-              this.menuNote = 'Demo shared booking added';
-            })
-            this.menuButton('Remove demo calendar events', false, () => {
-              this.runMenuDemo('Cleanup', async (): Promise<string> => {
-                const n: number = await DemoDataService.removeCalendarEvents(this.ctx());
-                return `Removed ${n} demo event(s)`;
-              });
-            })
+
+            // Demo & Self-Heal triggers (only with a trip on screen)
             if (this.activeTrip !== null) {
+              Text('Demo & Self-Heal')
+                .fontSize(12)
+                .fontColor(COLOR_MUTED)
+                .width('100%')
+                .margin({ top: 6 })
+              if (this.activeTrip !== null && this.activeTrip.status !== 'cancelled') {
+                this.menuButton('Simulate Flight Delay (+2h)', false, () => {
+                  this.triggerSimulatedHeal('flight_delay', 'LH123 delayed +120m');
+                })
+                this.menuButton('Simulate Weather Alert', false, () => {
+                  this.triggerSimulatedHeal('weather_alert', 'Heavy snowfall (-7°C) at St. Anton');
+                })
+              }
               this.menuButton('Start over (clear screen)', false, () => {
                 this.activeTrip = null;
                 this.quietNote = '';
