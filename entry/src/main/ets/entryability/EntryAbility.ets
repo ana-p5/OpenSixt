@@ -1,10 +1,12 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
+import { ContinuationService } from '../services/ContinuationService';
 import { HealAlertService } from '../services/HealAlertService';
 import { PermissionService } from '../services/PermissionService';
 import { ShareService } from '../services/ShareService';
 import { TripWatchService } from '../services/TripWatchService';
+import { VoiceCoPilotService } from '../services/VoiceCoPilotService';
 import { WidgetLaunch } from '../widgets/WidgetLaunch';
 
 const DOMAIN = 0x0000;
@@ -21,6 +23,8 @@ export default class EntryAbility extends UIAbility {
     ShareService.handleWant(want);
     // Opened from a SIXT widget or Live View: expose screen + session_id via AppStorage.
     WidgetLaunch.handle(this.context, want);
+    // Distributed App Continuation handoff (Phone -> Tablet / HiCar).
+    ContinuationService.handleIncomingWant(this.context, want, launchParam);
   }
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
@@ -28,12 +32,20 @@ export default class EntryAbility extends UIAbility {
     hilog.info(DOMAIN, 'testTag', 'Ability onNewWant launchReason=%{public}d', launchParam.launchReason);
     ShareService.handleWant(want);
     WidgetLaunch.handle(this.context, want);
+    ContinuationService.handleIncomingWant(this.context, want, launchParam);
+  }
+
+  onContinue(wantParam: Record<string, Object>): AbilityConstant.OnContinueResult {
+    const active: boolean = ContinuationService.writeToWantParam(wantParam);
+    hilog.info(DOMAIN, 'testTag', 'Ability onContinue active=%{public}s', active ? 'true' : 'false');
+    return active ? AbilityConstant.OnContinueResult.AGREE : AbilityConstant.OnContinueResult.MISMATCH;
   }
 
   onDestroy(): void {
     ShareService.unregisterKnockShare();
     TripWatchService.stopForegroundTimer();
     HealAlertService.shutdown();
+    VoiceCoPilotService.shutdown();
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
   }
 

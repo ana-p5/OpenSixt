@@ -1,4 +1,3 @@
-import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { textRecognition } from '@kit.CoreVisionKit';
@@ -11,11 +10,6 @@ import { p2Error, p2Info, p2Warn } from './P2Log';
 
 const TAG: string = 'MediaVision';
 
-// Keep raw JPEG <= 580 KB so base64 encoding stays safely <= 800 KB per api_contract.md.
-const MAX_RAW_JPEG_BYTES: number = 580 * 1024;
-const MAX_DIMENSION_PX: number = 1280;
-const QUALITY_STEPS: number[] = [82, 68, 52, 38];
-
 function extractFilename(uri: string, index: number): string {
   const slashIdx: number = uri.lastIndexOf('/');
   if (slashIdx >= 0 && slashIdx + 1 < uri.length) {
@@ -24,14 +18,14 @@ function extractFilename(uri: string, index: number): string {
   return `photo_${index + 1}.jpg`;
 }
 
-// On-device photo picking (@kit.MediaLibraryKit PhotoViewPicker), local OCR
-// (@kit.CoreVisionKit textRecognition), and <= 800 KB JPEG base64 compression (@kit.ImageKit).
+// On-device photo picking (@kit.MediaLibraryKit PhotoViewPicker) and local OCR
+// (@kit.CoreVisionKit textRecognition). Photos never leave the device (image_b64 is always '').
 export class MediaVisionService {
   private static scannedPhotos: PhotoInput[] = [];
   private static simulatedOcr: string[] = [];
 
   // Handoff contract method: opens permissionless PhotoViewPicker for 1 image,
-  // runs on-device OCR before any network call, and returns a <= 800 KB PhotoInput.
+  // runs on-device OCR at full clarity, and keeps raw image bytes on-device.
   static async pickAndScanPhoto(): Promise<PhotoInput | null> {
     const res: ContextResult<PhotoInput[]> = await MediaVisionService.pickAndScanPhotos(1);
     if (res.value.length === 0) {
@@ -40,7 +34,7 @@ export class MediaVisionService {
     return res.value[0];
   }
 
-  // Picks up to `maxCount` images via PhotoViewPicker, OCRs and compresses each locally.
+  // Picks up to `maxCount` images via PhotoViewPicker and runs on-device OCR locally.
   static async pickAndScanPhotos(maxCount: number = 3): Promise<ContextResult<PhotoInput[]>> {
     try {
       const options: photoAccessHelper.PhotoSelectOptions = new photoAccessHelper.PhotoSelectOptions();
@@ -85,35 +79,21 @@ export class MediaVisionService {
     let file: fileIo.File | null = null;
     let imageSource: image.ImageSource | null = null;
     let pixelMap: image.PixelMap | null = null;
-    let imagePacker: image.ImagePacker | null = null;
 
     try {
       file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
       imageSource = image.createImageSource(file.fd);
       pixelMap = await imageSource.createPixelMap();
 
-      // Step 1: Run on-device OCR at full decoded clarity before shrinking for transport.
+      // Run full-clarity on-device OCR. Photos never leave the device (PrivacyFirewall
+      // always sends photos: []), so skip JPEG re-packing and Base64 encoding.
       const ocrText: string = await MediaVisionService.runLocalOcr(pixelMap);
 
-      // Step 2: Downscale if image exceeds MAX_DIMENSION_PX on either side.
-      const imgInfo: image.ImageInfo = await pixelMap.getImageInfo();
-      const maxSide: number = Math.max(imgInfo.size.width, imgInfo.size.height);
-      if (maxSide > MAX_DIMENSION_PX) {
-        const ratio: number = MAX_DIMENSION_PX / maxSide;
-        await pixelMap.scale(ratio, ratio);
-      }
-
-      // Step 3: JPEG-pack iteratively until raw bytes <= 580 KB (base64 <= 800 KB).
-      imagePacker = image.createImagePacker();
-      let jpegBuffer: ArrayBuffer = await MediaVisionService.packWithinLimit(imagePacker, pixelMap);
-      const base64Helper: util.Base64Helper = new util.Base64Helper();
-      const b64: string = base64Helper.encodeToStringSync(new Uint8Array(jpegBuffer));
-
       const filename: string = extractFilename(uri, index);
-      p2Info(TAG, `scanned "${filename}": b64=${Math.round(b64.length / 1024)}KB ocrChars=${ocrText.length}`);
+      p2Info(TAG, `scanned "${filename}" locally: ocrChars=${ocrText.length} (image kept on-device)`);
       return {
         filename: filename,
-        image_b64: b64,
+        image_b64: '',
         ocr_text: ocrText,
         captured_iso: new Date().toISOString()
       };
@@ -122,13 +102,6 @@ export class MediaVisionService {
       p2Error(TAG, `processPhotoUri failed for ${uri}: code=${bizErr.code} msg=${bizErr.message}`);
       return null;
     } finally {
-      if (imagePacker !== null) {
-        try {
-          await imagePacker.release();
-        } catch (_e) {
-          // Ignore cleanup errors.
-        }
-      }
       if (pixelMap !== null) {
         try {
           await pixelMap.release();
@@ -151,27 +124,6 @@ export class MediaVisionService {
         }
       }
     }
-  }
-
-  private static async packWithinLimit(
-    imagePacker: image.ImagePacker,
-    pixelMap: image.PixelMap
-  ): Promise<ArrayBuffer> {
-    let buffer: ArrayBuffer = new ArrayBuffer(0);
-    for (let scaleAttempt: number = 0; scaleAttempt < 3; scaleAttempt++) {
-      for (const quality of QUALITY_STEPS) {
-        const packOpts: image.PackingOption = {
-          format: 'image/jpeg',
-          quality: quality
-        };
-        buffer = await imagePacker.packToData(pixelMap, packOpts);
-        if (buffer.byteLength <= MAX_RAW_JPEG_BYTES) {
-          return buffer;
-        }
-      }
-      await pixelMap.scale(0.7, 0.7);
-    }
-    return buffer;
   }
 
   private static async runLocalOcr(pixelMap: image.PixelMap): Promise<string> {
