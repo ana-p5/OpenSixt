@@ -2,15 +2,35 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "module description"
+      "value": "SIXT Sixth Sense HarmonyOS NEXT module"
     },
     {
       "name": "EntryAbility_desc",
-      "value": "description"
+      "value": "SIXT Sixth Sense entry ability"
     },
     {
       "name": "EntryAbility_label",
       "value": "SIXT"
+    },
+    {
+      "name": "reason_read_calendar",
+      "value": "Read upcoming trips from your calendar to stage a rental automatically."
+    },
+    {
+      "name": "reason_write_calendar",
+      "value": "Save confirmed SIXT rental pickup details back into your calendar."
+    },
+    {
+      "name": "reason_location",
+      "value": "Detect your current city or Munich Airport arrival for pickup updates."
+    },
+    {
+      "name": "reason_microphone",
+      "value": "Use voice commands with the SIXT Co-Pilot."
+    },
+    {
+      "name": "reason_camera",
+      "value": "Capture boarding passes or travel notes for on-device scanning."
     },
     {
       "name": "widget_display_name",

@@ -1,6 +1,6 @@
 # OpenSixt — SIXT Sixth Sense (HarmonyOS)
 
-HarmonyOS app (API 20+, targets 6.1.1(24)) for the team's "SIXT Sixth Sense" trip assistant. The app talks to the team backend through the `v1` API contract; shared types live in `entry/src/main/ets/common/Types.ets`.
+HarmonyOS app (API 20+, targets 6.1.0(23)) for the team's "SIXT Sixth Sense" trip assistant. The app talks to the team backend through the `v1` API contract; shared types live in `entry/src/main/ets/common/Types.ets`.
 
 ## Setup
 

@@ -1,6 +1,7 @@
 {
   "src": [
     "pages/Index",
+    "pages/DevServicesPage",
     "widgets/liveform/CarDriveOutPage"
   ]
 }
