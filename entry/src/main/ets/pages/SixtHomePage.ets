@@ -4,7 +4,7 @@
 // tools tucked behind the top-right overflow menu (⋯).
 import { common } from '@kit.AbilityKit';
 import { BackendConfig } from '../common/BackendConfig';
-import { TripApi } from '../common/TripApi';
+import { TripApi, TripApiError } from '../common/TripApi';
 import { CopilotRequest, HealRequest, PhotoInput, TripState } from '../common/Types';
 import { CarBrowseSheet } from '../components/CarBrowseSheet';
 import {
@@ -34,8 +34,7 @@ import { ShareService } from '../services/ShareService';
 import { TripPlanner, TripPlanResult } from '../services/TripPlanner';
 import { TripWatchConfig, TripWatchService, WatchCheckReport } from '../services/TripWatchService';
 import { VoiceCoPilotService } from '../services/VoiceCoPilotService';
-import { LiveViewService } from '../widgets/LiveViewService';
-import { TripSessionStore } from '../widgets/WidgetController';
+import { SEARCH_RUNNING, TripSessionStore, WidgetController } from '../widgets/WidgetController';
 import { KEY_WIDGET_SEQ, KEY_WIDGET_SESSION } from '../widgets/WidgetLaunch';
 import { WidgetUpdater } from '../widgets/WidgetUpdater';
 
@@ -116,6 +115,49 @@ struct SixtHomePage {
     }
   }
 
+  // Every time the app comes back to the foreground, adopt whatever the widget did meanwhile
+  // (new search, Book now, Unlock/Lock, reset) so app and widget always show the same trip.
+  onPageShow(): void {
+    this.syncFromWidget();
+  }
+
+  private syncFromWidget(): void {
+    if (this.busy) {
+      return;
+    }
+    const ctx: common.UIAbilityContext = this.ctx();
+    this.keyLocked = !WidgetController.isKeyUnlocked(ctx);
+    if (WidgetController.searchState(ctx) === SEARCH_RUNNING) {
+      this.followWidgetSearch();
+      return;
+    }
+    const sessionId: string = TripSessionStore.getSessionId(ctx, BackendConfig.load(ctx));
+    if (sessionId.length === 0 || sessionId === 'mock-session') {
+      if (this.activeTrip !== null) {
+        this.activeTrip = null;
+      }
+      return;
+    }
+    this.hydrateFromSession(sessionId, true);
+  }
+
+  // The widget is searching: show the same "Finding your car…" until it finishes.
+  private followWidgetSearch(): void {
+    this.busy = true;
+    this.busyLabel = 'Finding your car…';
+    this.activeTrip = null;
+    const poll = (): void => {
+      if (WidgetController.searchState(this.ctx()) === SEARCH_RUNNING) {
+        setTimeout(poll, 1000);
+        return;
+      }
+      this.busy = false;
+      this.busyLabel = '';
+      this.syncFromWidget();
+    };
+    setTimeout(poll, 1000);
+  }
+
   aboutToDisappear(): void {
     VoiceCoPilotService.stopListening();
     VoiceCoPilotService.stopSpeaking();
@@ -151,18 +193,30 @@ struct SixtHomePage {
     }
   }
 
-  private async hydrateFromSession(sessionId: string): Promise<void> {
+  // quiet: refresh without the "Loading your car…" state (used when returning to the app).
+  private async hydrateFromSession(sessionId: string, quiet: boolean = false): Promise<void> {
     const client: TripApi | null = this.api();
     if (client === null || this.busy) {
       return;
     }
     this.busy = true;
-    this.busyLabel = 'Loading your car…';
-    this.quietNote = '';
+    if (!quiet) {
+      this.busyLabel = 'Loading your car…';
+      this.quietNote = '';
+    }
     try {
       const trip: TripState = await client.getTrip(sessionId);
-      await this.applyTrip(trip, false, false);
+      if (trip.status === 'cancelled') {
+        this.activeTrip = null;
+      } else {
+        await this.applyTrip(trip, false, false);
+      }
     } catch (err) {
+      if (err instanceof TripApiError && (err as TripApiError).status === 404) {
+        // The backend forgot this session (e.g. restarted): start fresh in app and widget.
+        this.activeTrip = null;
+        await WidgetController.clearTrip(this.ctx());
+      }
       p2Warn(TAG, `hydrateFromSession failed: ${(err as Error).message}`);
     } finally {
       this.busy = false;
@@ -180,9 +234,8 @@ struct SixtHomePage {
     this.cancelArmed = false;
     this.cancelFeePreview = '';
     this.quietNote = '';
-    if (trip.digital_key !== null) {
-      this.keyLocked = trip.digital_key.locked;
-    }
+    // Simulated key state is shared with the One Tap widget (the backend never unlocks).
+    this.keyLocked = !WidgetController.isKeyUnlocked(this.ctx());
 
     if (trip.status === 'cancelled') {
       ContinuationService.clearActiveTrip();
@@ -246,6 +299,8 @@ struct SixtHomePage {
     this.busy = true;
     this.busyLabel = 'Finding your car…';
     this.quietNote = '';
+    // Widget + Live View show the same "Finding your car…" while the app searches.
+    await WidgetController.markSearching(this.ctx());
     try {
       const res: TripPlanResult = await TripPlanner.plan(this.ctx(), (_step: number) => {
         // Silent pipeline per UI_SPEC.md (no multi-step checklist on screen).
@@ -253,11 +308,13 @@ struct SixtHomePage {
       if (res.trip !== null) {
         // TripPlanner already pushed to widgets & Live View.
         await this.applyTrip(res.trip as TripState, false, true);
-      } else if (res.error.length > 0) {
-        this.quietNote = res.error;
+      } else {
+        this.quietNote = res.error.length > 0 ? res.error : 'No car found';
+        await WidgetController.markSearchFailed(this.ctx(), this.quietNote);
       }
     } catch (err) {
       this.quietNote = (err as Error).message;
+      await WidgetController.markSearchFailed(this.ctx(), this.quietNote);
     } finally {
       this.busy = false;
       this.busyLabel = '';
@@ -378,6 +435,10 @@ struct SixtHomePage {
   private toggleKeyLock(): void {
     this.keyLocked = !this.keyLocked;
     this.quietNote = this.keyLocked ? 'Locked · Simulated key' : 'Unlocked · Simulated key';
+    // Mirror on the widgets and the Live View ("SIXT · Unlocked" / "SIXT · Active booking").
+    WidgetController.setKeyUnlocked(this.ctx(), !this.keyLocked).catch((err: Error) => {
+      p2Warn(TAG, `Widget key sync warning: ${err.message}`);
+    });
   }
 
   private async shareCoDriverKey(): Promise<void> {
@@ -409,10 +470,10 @@ struct SixtHomePage {
       } else {
         this.cancelArmed = false;
         this.cancelFeePreview = '';
-        await LiveViewService.stopLiveView(this.ctx());
-        await this.applyTrip(res, true, false);
+        await this.applyTrip(res, false, false);
         this.activeTrip = null;
         this.quietNote = 'Booking cancelled';
+        await WidgetController.clearTrip(this.ctx(), 'Booking cancelled');
       }
     } catch (err) {
       this.cancelArmed = false;
@@ -970,6 +1031,10 @@ struct SixtHomePage {
                 this.activeTrip = null;
                 this.quietNote = '';
                 this.showMenu = false;
+                // Same reset on the widget and Live View.
+                WidgetController.clearTrip(this.ctx()).catch((err: Error) => {
+                  p2Warn(TAG, `Widget reset warning: ${err.message}`);
+                });
               })
             }
 

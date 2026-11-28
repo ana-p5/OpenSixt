@@ -8,6 +8,8 @@ import { ShareService } from '../services/ShareService';
 import { TripWatchService } from '../services/TripWatchService';
 import { VoiceCoPilotService } from '../services/VoiceCoPilotService';
 import { WidgetLaunch } from '../widgets/WidgetLaunch';
+import { CALL_WIDGET_SEARCH, CallAck, WidgetSearchRunner } from '../widgets/WidgetSearchRunner';
+import { rpc } from '@kit.IPCKit';
 
 const DOMAIN = 0x0000;
 
@@ -25,6 +27,16 @@ export default class EntryAbility extends UIAbility {
     WidgetLaunch.handle(this.context, want);
     // Distributed App Continuation handoff (Phone -> Tablet / HiCar).
     ContinuationService.handleIncomingWant(this.context, want, launchParam);
+    // One Tap widget "Get my car": the widget starts this ability in the background (call
+    // event) so the search runs here, not in the short-lived widget extension.
+    try {
+      this.callee.on(CALL_WIDGET_SEARCH, (_data: rpc.MessageSequence): rpc.Parcelable => {
+        WidgetSearchRunner.start(this.context);
+        return new CallAck();
+      });
+    } catch (err) {
+      hilog.error(DOMAIN, 'testTag', 'Failed to register widget search callee: %{public}s', JSON.stringify(err));
+    }
   }
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
@@ -42,6 +54,11 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    try {
+      this.callee.off(CALL_WIDGET_SEARCH);
+    } catch (err) {
+      hilog.warn(DOMAIN, 'testTag', 'Failed to unregister widget search callee: %{public}s', JSON.stringify(err));
+    }
     ShareService.unregisterKnockShare();
     TripWatchService.stopForegroundTimer();
     HealAlertService.shutdown();

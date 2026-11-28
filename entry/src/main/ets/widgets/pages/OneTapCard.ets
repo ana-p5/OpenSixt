@@ -1,8 +1,8 @@
-// SIXT One Tap 2x2 widget, whole trip from the home screen:
-// Find my car -> Searching (POST /v1/sense) -> Success! [Confirm] (POST /v1/confirm)
-// -> Booked [Start ride] -> On the road [End ride] -> Ride is over -> Find my car.
-// Start/End ride are SIMULATED on the device (no backend endpoint yet). Tapping the card
-// body opens the booking screen in the app with the session_id.
+// SIXT One Tap 2x2 widget: the app's main screen on the home screen.
+// Get my car -> Finding your car (POST /v1/sense, car drives) -> Car found [Book now]
+// (POST /v1/confirm) -> Active booking [Unlock] <-> Unlocked [Lock] -> Booking cancelled /
+// Ride is over -> Get my car. Unlock/Lock is the same SIMULATED key as the app's button.
+// Tapping the card body opens the app on the booking with the session_id.
 
 const ONETAP_ORANGE: string = '#FF5F00';
 const ONETAP_GREEN: string = '#2E9E4F';
@@ -27,62 +27,90 @@ struct OneTapCard {
   @LocalStorageProp('rideLeft') rideLeft: string = '';
   @LocalStorageProp('bayHint') bayHint: string = '';
   @LocalStorageProp('busy') busy: boolean = false;
+  @LocalStorageProp('note') note: string = '';
   @State carX: number = -36;
   @State pulse: number = 0;
 
+  private driving: boolean = false;
+
   // Searching animation: the car drives back and forth over a pulsing "radar" ring.
-  // Widget animations are capped at 2000 ms per cycle, so this loops short cycles.
+  // Widgets ignore `iterations` (always 1) and cap one animation at 1-2 s, so instead of a
+  // repeating animation we chain single 1 s legs via onFinish for as long as the search runs.
   private startSearchAnimation(): void {
+    if (this.driving) {
+      return;
+    }
+    this.driving = true;
     this.carX = -36;
     this.pulse = 0;
-    animateTo({ duration: 1400, curve: Curve.EaseInOut, iterations: -1, playMode: PlayMode.Alternate }, () => {
-      this.carX = 36;
-    });
-    animateTo({ duration: 1000, curve: Curve.EaseOut, iterations: -1 }, () => {
-      this.pulse = 1;
+    this.driveLeg(true);
+  }
+
+  private driveLeg(toRight: boolean): void {
+    if (this.searchState !== 'searching') {
+      this.driving = false;
+      return;
+    }
+    animateTo({
+      duration: 1000,
+      curve: Curve.EaseInOut,
+      onFinish: () => this.driveLeg(!toRight)
+    }, () => {
+      this.carX = toRight ? 36 : -36;
+      this.pulse = toRight ? 1 : 0;
     });
   }
 
+  // "call" starts the app in the background to run the search (the widget extension is too
+  // short-lived for a 5-10 s live SIXT search); no app window opens.
   private search(): void {
-    postCardAction(this, { action: 'message', params: { cmd: 'search' } });
+    postCardAction(this, {
+      action: 'call',
+      abilityName: 'EntryAbility',
+      params: { method: 'sixtWidgetSearch' }
+    });
   }
 
   private send(cmd: string): void {
     postCardAction(this, { action: 'message', params: { cmd: cmd } });
   }
 
+  private unlocked(): boolean {
+    return this.ridePhase === 'unlocked';
+  }
+
   private phaseTitle(): string {
-    if (this.ridePhase === 'riding') {
-      return 'On the road';
+    if (this.unlocked()) {
+      return 'Unlocked';
     }
-    return this.status === 'confirmed' ? 'Booked' : 'Success!';
+    return this.status === 'confirmed' ? 'Active booking' : 'Car found';
   }
 
   private phaseInfo(): string {
-    if (this.ridePhase === 'riding') {
-      return `${this.rideLeft} · ${this.totalPrice}`;
+    if (this.unlocked()) {
+      return this.rideLeft.length > 0 ? `${this.rideLeft} · Simulated key` : 'Simulated key';
     }
     if (this.status === 'confirmed') {
       return this.bayHint.length > 0 ? this.bayHint : this.pickupSummary;
     }
-    return this.aiSignals.length > 0 ? `✦ AI · ${this.aiSignals}` : this.totalPrice;
+    return `${this.pickupSummary} · ${this.totalPrice}`;
   }
 
   private actionLabel(): string {
     if (this.busy) {
-      return '…';
+      return this.status === 'confirmed' ? '…' : 'Booking…';
     }
-    if (this.ridePhase === 'riding') {
-      return 'End ride';
+    if (this.unlocked()) {
+      return 'Lock';
     }
-    return this.status === 'confirmed' ? 'Start ride' : `Confirm · ${this.totalPrice}`;
+    return this.status === 'confirmed' ? 'Unlock' : 'Book now';
   }
 
   private actionCmd(): string {
-    if (this.ridePhase === 'riding') {
-      return 'endride';
+    if (this.unlocked()) {
+      return 'lock';
     }
-    return this.status === 'confirmed' ? 'startride' : 'confirm';
+    return this.status === 'confirmed' ? 'unlock' : 'confirm';
   }
 
   private reset(): void {
@@ -106,7 +134,7 @@ struct OneTapCard {
         .fontColor(ONETAP_ORANGE)
       Blank()
       if (this.searchState === 'found' && this.hasTrip && this.status !== 'confirmed') {
-        Text('↻ Search again')
+        Text('↻ New search')
           .fontSize(10)
           .fontColor(Color.White)
           .border({ width: 1, color: '#66FFFFFF', radius: 10 })
@@ -166,7 +194,7 @@ struct OneTapCard {
       .height(64)
       .clip(true)
       .onAppear(() => this.startSearchAnimation())
-      Text('Searching…')
+      Text('Finding your car…')
         .fontSize(14)
         .fontWeight(FontWeight.Bold)
         .fontColor(Color.White)
@@ -188,7 +216,7 @@ struct OneTapCard {
           .fontSize(12)
           .fontWeight(FontWeight.Bold)
           .fontColor(Color.White)
-          .backgroundColor(this.ridePhase === 'riding' ? ONETAP_ORANGE : ONETAP_GREEN)
+          .backgroundColor(this.unlocked() ? ONETAP_ORANGE : ONETAP_GREEN)
           .borderRadius(9)
           .width(18)
           .height(18)
@@ -196,7 +224,7 @@ struct OneTapCard {
         Text(this.phaseTitle())
           .fontSize(13)
           .fontWeight(FontWeight.Bold)
-          .fontColor(this.ridePhase === 'riding' ? ONETAP_ORANGE : ONETAP_GREEN)
+          .fontColor(this.unlocked() ? ONETAP_ORANGE : ONETAP_GREEN)
       }
       .width('100%')
       Image(this.imgName.length > 0 ? 'memory://' + this.imgName : $r('app.media.sixt_car'))
@@ -212,7 +240,7 @@ struct OneTapCard {
         .width('100%')
       Text(this.phaseInfo())
         .fontSize(9)
-        .fontColor(this.status === 'confirmed' ? '#B3FFFFFF' : '#FFB07A')
+        .fontColor('#B3FFFFFF')
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
@@ -222,7 +250,7 @@ struct OneTapCard {
         .fontSize(11)
         .fontWeight(FontWeight.Medium)
         .fontColor(Color.White)
-        .backgroundColor(this.ridePhase === 'riding' ? '#2A2C33' : ONETAP_ORANGE)
+        .backgroundColor(this.unlocked() ? '#2A2C33' : ONETAP_ORANGE)
         .enabled(!this.busy)
         .onClick(() => this.send(this.actionCmd()))
     }
@@ -249,7 +277,7 @@ struct OneTapCard {
         .fontColor('#B3FFFFFF')
         .textAlign(TextAlign.Center)
         .maxLines(2)
-      Text('Tap to find your next car ›')
+      Text('Tap to get your next car ›')
         .fontSize(10)
         .fontWeight(FontWeight.Medium)
         .fontColor(ONETAP_ORANGE)
@@ -270,7 +298,7 @@ struct OneTapCard {
       } else if (this.searchState === 'error') {
         this.idle('Try again', this.message.length > 0 ? this.message : 'Search failed')
       } else {
-        this.idle('Find my car', 'One tap. Best car for your trip.')
+        this.idle('Get my car', this.note.length > 0 ? this.note : 'Private · on-device context')
       }
     }
     .width('100%')
