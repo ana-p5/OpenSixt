@@ -22,8 +22,6 @@ const LIBRARY_KEEP_PHOTOS: number = 3;
 const LIBRARY_KEEP_CHARS: number = 400;
 // Large camera photos are decoded at most this big for text reading (speed).
 const OCR_MAX_SIDE_PX: number = 2048;
-// Picker fallback: the gallery suggests photos matching this text first (max 250 characters).
-const PICKER_TEXT_HINT: string = 'boarding pass, flight ticket, hotel booking, train ticket, ski pass, trip itinerary';
 // Words that mark a photo's text as trip-related (English + German).
 const TRIP_WORDS: RegExp = new RegExp(
   '\\b(boarding|flight|gate|seat|departure|arrival|terminal|booking|reservation|confirmation|itinerary|' +
@@ -90,27 +88,6 @@ export class MediaVisionService {
 
   // Picks up to `maxCount` images via PhotoViewPicker and runs on-device OCR locally.
   static async pickAndScanPhotos(maxCount: number = 3): Promise<ContextResult<PhotoInput[]>> {
-    return MediaVisionService.selectAndScan(MediaVisionService.pickerOptions(maxCount));
-  }
-
-  // Picker fallback when full library access is not available: the gallery shows trip-like photos
-  // (text hint) from the last 14 days first. Falls back to a plain picker if the filter is rejected.
-  static async pickRecentWithHint(maxCount: number): Promise<ContextResult<PhotoInput[]>> {
-    const options: photoAccessHelper.PhotoSelectOptions = MediaVisionService.pickerOptions(maxCount);
-    const recommendation: photoAccessHelper.RecommendationOptions = new photoAccessHelper.RecommendationOptions();
-    const hint: photoAccessHelper.TextContextInfo = { text: PICKER_TEXT_HINT };
-    recommendation.textContextInfo = hint;
-    options.recommendationOptions = recommendation;
-    const recent: photoAccessHelper.OperationItem = new photoAccessHelper.OperationItem();
-    recent.operationType = photoAccessHelper.OperationType.GREATER_THAN_OR_EQUAL_TO;
-    recent.field = photoAccessHelper.PhotoKeys.DATE_TAKEN_MS;
-    recent.value = [Date.now() - LIBRARY_SCAN_DAYS * DAY_MS];
-    options.assetFilter = [recent];
-    const res: ContextResult<PhotoInput[]> = await MediaVisionService.selectAndScan(options);
-    if (!res.simulated) {
-      return res;
-    }
-    p2Warn(TAG, 'hinted picker failed; retrying without the date filter and hint');
     return MediaVisionService.selectAndScan(MediaVisionService.pickerOptions(maxCount));
   }
 
