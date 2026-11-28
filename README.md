@@ -18,14 +18,23 @@ HarmonyOS app (API 20+, targets 6.1.1(24)) for the team's "SIXT Sixth Sense" tri
    ```
    If `ohpm install` times out, the network may be blocking IPv6: prefix the build with `NODE_OPTIONS=--dns-result-order=ipv4first`.
 
-## Service widget (`@kit.FormKit`)
+## OS surfaces (Person 3) — `entry/src/main/ets/widgets/`
 
-`entry/src/main/ets/widgets/` — 2×4 home-screen card for the staged rental.
+| Surface | Kit | Files | Data |
+|---|---|---|---|
+| **SIXT Trip** 2×4 widget | FormKit | `pages/WidgetCard.ets` | `widget_card` + Confirm / Swap |
+| **SIXT Status** 2×2 widget | FormKit | `pages/CompactCard.ets` | badge, car, pickup countdown / bay |
+| **SIXT Trip Dashboard** 4×4 widget | FormKit | `pages/DashboardCard.ets` | + `world` weather/route, add-ons, Open Co-Pilot |
+| **SIXT Key** interactive 2×2 widget | FormKit LiveForm (API 20) | `pages/KeyCard.ets`, `liveform/*` | tap or Confirm → car drives out of the card frame |
+| **Live View** capsule + lock-screen card | LiveViewKit | `LiveViewService.ets` | `live_view` (capsule_text, progress, alert_banner) |
 
-- Data: `GET /v1/trip/{session_id}` → `TripState.widget_card` (+ `vehicle.subtitle`, `dream_upgrade.offer_id`, `mode`).
-- Actions: **Confirm** → `POST /v1/confirm`; **Swap** (shown when `upgrade_hint` is set) → `POST /v1/copilot` with `swap_offer_id`; card tap opens the app.
-- Refresh: on add, every 30 min (`updateDuration`), and after actions. The car image is downloaded and passed to the card as a `memory://` image, because widgets cannot load network images directly.
-- App integration: after `POST /v1/sense`, call `TripSessionStore.setSessionId(ctx, trip.session_id)` and `WidgetController.refreshAll(ctx)` (from `widgets/WidgetController.ets`).
+- All widgets are served by `SixthSenseFormAbility` and refresh from `GET /v1/trip/{session_id}` (on add, every 30 min, after actions).
+- Actions: Confirm → `POST /v1/confirm`; Swap → `POST /v1/copilot` (`swap_offer_id`); taps open the app (`screen` param: `copilot` / `cockpit`).
+- The car image is downloaded and passed as a `memory://` form image (widgets cannot load network images); fallback is a bundled SIXT car SVG.
+- App integration (Person 4): `WidgetUpdater.pushTripToWidget(ctx, trip)` on every `TripState` change and `LiveViewService.startOrUpdateLiveView(ctx, trip.live_view)` (app must be in the foreground to start a Live View).
+- Live View has no car-rental scenario; it uses `PICK_UP`. Release use needs AGC approval (mainland China only); it works locally for development.
+- The interactive widget animation only runs on devices that support it (others return error 801 and keep the normal widget).
+- `pages/Index.ets` temporarily shows `SurfacesTestPanel` (stage trip, reload, confirm, flight delay, stop Live View) until Person 4's screens land.
 
 ## Development platform issues
 

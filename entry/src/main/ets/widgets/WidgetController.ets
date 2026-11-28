@@ -1,18 +1,20 @@
 import { common } from '@kit.AbilityKit';
-import { formBindingData, formProvider } from '@kit.FormKit';
+import { formBindingData, formInfo, formProvider } from '@kit.FormKit';
 import { preferences } from '@kit.ArkData';
 import { http } from '@kit.NetworkKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BackendConfig } from '../common/BackendConfig';
 import { TripApi } from '../common/TripApi';
-import { TripState } from '../common/Types';
+import { ConfigOption, TripState } from '../common/Types';
 
 const DOMAIN = 0x0002;
 const TAG = 'SixthSenseWidget';
 const PREFS_NAME = 'sixth_sense_widget';
 const KEY_SESSION_ID = 'session_id';
 const KEY_FORM_IDS = 'form_ids';
+const KEY_LIVE_FORM_IDS = 'live_form_ids';
 const KEY_LAST_VIEW = 'last_view';
 const KEY_MOCK_STATUS = 'mock_status';
 const KEY_MOCK_SWAPPED = 'mock_swapped';
@@ -20,19 +22,35 @@ const KEY_MOCK_SWAPPED = 'mock_swapped';
 export const ACTION_CONFIRM = 'confirm';
 export const ACTION_SWAP = 'swap';
 export const ACTION_REFRESH = 'refresh';
+export const ACTION_ANIMATE = 'animate';
 
-// Flat view model bound to the widget page through LocalStorageProp names.
+// Form names from form_config.json
+export const FORM_INTERACTIVE = 'SixthSenseKey';
+
+// API 20 interactive widget ("break-out-of-frame") animation duration, max 3500 ms.
+export const OVERFLOW_DURATION_MS = 3000;
+
+// Flat view model bound to the widget pages through LocalStorageProp names.
 export class WidgetView {
   hasTrip: boolean = false;
   sessionId: string = '';
+  status: string = '';
   badge: string = '';
   carTitle: string = '';
   carSubtitle: string = '';
   totalPrice: string = '';
   pickupSummary: string = '';
+  pickupAt: string = '';
+  dateRange: string = '';
   primaryCta: string = '';
   upgradeHint: string = '';
   swapOfferId: string = '';
+  tripTitle: string = '';
+  weatherLabel: string = '';
+  routeLabel: string = '';
+  addonsLabel: string = '';
+  bayHint: string = '';
+  isWinter: boolean = false;
   isMock: boolean = false;
   message: string = '';
   busy: boolean = false;
@@ -40,8 +58,32 @@ export class WidgetView {
   formImages: Record<string, number> = {};
 }
 
+function copyView(src: WidgetView, dst: WidgetView): void {
+  dst.hasTrip = src.hasTrip ?? false;
+  dst.sessionId = src.sessionId ?? '';
+  dst.status = src.status ?? '';
+  dst.badge = src.badge ?? '';
+  dst.carTitle = src.carTitle ?? '';
+  dst.carSubtitle = src.carSubtitle ?? '';
+  dst.totalPrice = src.totalPrice ?? '';
+  dst.pickupSummary = src.pickupSummary ?? '';
+  dst.pickupAt = src.pickupAt ?? '';
+  dst.dateRange = src.dateRange ?? '';
+  dst.primaryCta = src.primaryCta ?? '';
+  dst.upgradeHint = src.upgradeHint ?? '';
+  dst.swapOfferId = src.swapOfferId ?? '';
+  dst.tripTitle = src.tripTitle ?? '';
+  dst.weatherLabel = src.weatherLabel ?? '';
+  dst.routeLabel = src.routeLabel ?? '';
+  dst.addonsLabel = src.addonsLabel ?? '';
+  dst.bayHint = src.bayHint ?? '';
+  dst.isWinter = src.isWinter ?? false;
+  dst.isMock = src.isMock ?? false;
+  dst.message = src.message ?? '';
+}
+
 // ---------------------------------------------------------------
-// Session store (shared with the main app: call setSessionId after POST /v1/sense)
+// Session store (shared with the main app: see WidgetUpdater.pushTripToWidget)
 // ---------------------------------------------------------------
 export class TripSessionStore {
   private static read(ctx: common.Context, key: string, fallback: preferences.ValueType): preferences.ValueType {
@@ -76,25 +118,39 @@ export class TripSessionStore {
     return stored.length > 0 ? stored : config.demoSessionId;
   }
 
-  // Call from the app once a trip is staged, then WidgetController.refreshAll(ctx).
   static setSessionId(ctx: common.Context, sessionId: string): void {
     TripSessionStore.write(ctx, KEY_SESSION_ID, sessionId);
   }
 
-  static getFormIds(ctx: common.Context): string[] {
+  private static getIds(ctx: common.Context, key: string): string[] {
     const empty: string[] = [];
-    return TripSessionStore.read(ctx, KEY_FORM_IDS, empty) as string[];
+    return TripSessionStore.read(ctx, key, empty) as string[];
   }
 
-  static addFormId(ctx: common.Context, formId: string): void {
+  static getFormIds(ctx: common.Context): string[] {
+    return TripSessionStore.getIds(ctx, KEY_FORM_IDS);
+  }
+
+  static getLiveFormIds(ctx: common.Context): string[] {
+    return TripSessionStore.getIds(ctx, KEY_LIVE_FORM_IDS);
+  }
+
+  static addFormId(ctx: common.Context, formId: string, formName: string): void {
     const ids = TripSessionStore.getFormIds(ctx).filter((id: string) => id !== formId);
     ids.push(formId);
     TripSessionStore.write(ctx, KEY_FORM_IDS, ids);
+    if (formName === FORM_INTERACTIVE) {
+      const live = TripSessionStore.getLiveFormIds(ctx).filter((id: string) => id !== formId);
+      live.push(formId);
+      TripSessionStore.write(ctx, KEY_LIVE_FORM_IDS, live);
+    }
   }
 
   static removeFormId(ctx: common.Context, formId: string): void {
-    const ids = TripSessionStore.getFormIds(ctx).filter((id: string) => id !== formId);
-    TripSessionStore.write(ctx, KEY_FORM_IDS, ids);
+    TripSessionStore.write(ctx, KEY_FORM_IDS,
+      TripSessionStore.getFormIds(ctx).filter((id: string) => id !== formId));
+    TripSessionStore.write(ctx, KEY_LIVE_FORM_IDS,
+      TripSessionStore.getLiveFormIds(ctx).filter((id: string) => id !== formId));
   }
 }
 
@@ -105,19 +161,7 @@ export class WidgetController {
     try {
       const json = TripSessionStore.getString(ctx, KEY_LAST_VIEW, '');
       if (json.length > 0) {
-        const cached = JSON.parse(json) as WidgetView;
-        view.hasTrip = cached.hasTrip;
-        view.sessionId = cached.sessionId;
-        view.badge = cached.badge;
-        view.carTitle = cached.carTitle;
-        view.carSubtitle = cached.carSubtitle;
-        view.totalPrice = cached.totalPrice;
-        view.pickupSummary = cached.pickupSummary;
-        view.primaryCta = cached.primaryCta;
-        view.upgradeHint = cached.upgradeHint;
-        view.swapOfferId = cached.swapOfferId;
-        view.isMock = cached.isMock;
-        view.message = cached.message;
+        copyView(JSON.parse(json) as WidgetView, view);
       }
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'Cached view unreadable: %{public}s', JSON.stringify(err));
@@ -138,18 +182,26 @@ export class WidgetController {
     await WidgetController.push(ctx, formId, view);
   }
 
-  // Refresh every widget instance (e.g. from the app after a new session is staged).
+  // Fetch the trip and refresh every widget instance.
   static async refreshAll(ctx: common.Context): Promise<void> {
     const view = await WidgetController.loadView(ctx);
-    for (const formId of TripSessionStore.getFormIds(ctx)) {
-      await WidgetController.push(ctx, formId, view);
-    }
+    await WidgetController.pushAll(ctx, view);
   }
 
-  // Handle a postCardAction 'message' event from the widget page.
+  // Render an already-known TripState on every widget (no network call except the car image).
+  static async pushTrip(ctx: common.Context, trip: TripState): Promise<void> {
+    TripSessionStore.setSessionId(ctx, trip.session_id);
+    await WidgetController.pushAll(ctx, WidgetController.fromTrip(trip));
+  }
+
+  // Handle a postCardAction 'message' event from a widget page.
   static async handleAction(ctx: common.Context, formId: string, action: string): Promise<void> {
     if (action === ACTION_REFRESH) {
       await WidgetController.refresh(ctx, formId);
+      return;
+    }
+    if (action === ACTION_ANIMATE) {
+      await WidgetController.requestOverflow(formId);
       return;
     }
     if (action !== ACTION_CONFIRM && action !== ACTION_SWAP) {
@@ -164,22 +216,27 @@ export class WidgetController {
     if (config.useMock) {
       if (action === ACTION_CONFIRM) {
         TripSessionStore.write(ctx, KEY_MOCK_STATUS, 'confirmed');
-      } else if (action === ACTION_SWAP) {
+      } else {
         TripSessionStore.write(ctx, KEY_MOCK_SWAPPED, true);
       }
       await WidgetController.refreshAll(ctx);
+      if (action === ACTION_CONFIRM) {
+        await WidgetController.animateLiveForms(ctx);
+      }
       return;
     }
 
     const sessionId = TripSessionStore.getSessionId(ctx, config);
     const api = new TripApi(config.baseUrl);
     let view: WidgetView;
+    let confirmed = false;
     try {
       let trip: TripState;
       if (action === ACTION_SWAP) {
         trip = await api.swap(sessionId, busyView.swapOfferId);
       } else {
         trip = await api.confirm(sessionId);
+        confirmed = true;
       }
       view = WidgetController.fromTrip(trip);
     } catch (err) {
@@ -187,8 +244,44 @@ export class WidgetController {
       view = WidgetController.cachedView(ctx);
       view.message = `${action === ACTION_SWAP ? 'Swap' : 'Confirm'} failed: ${WidgetController.errorText(err as Error)}`;
     }
-    for (const id of TripSessionStore.getFormIds(ctx)) {
-      await WidgetController.push(ctx, id, view);
+    await WidgetController.pushAll(ctx, view);
+    if (confirmed) {
+      await WidgetController.animateLiveForms(ctx);
+    }
+  }
+
+  // Play the API 20 interactive-widget animation on every "SIXT Key" widget.
+  static async animateLiveForms(ctx: common.Context): Promise<void> {
+    for (const formId of TripSessionStore.getLiveFormIds(ctx)) {
+      await WidgetController.requestOverflow(formId);
+    }
+  }
+
+  // Ask the system to render the widget's LiveFormExtensionAbility page beyond the card frame.
+  static async requestOverflow(formId: string): Promise<void> {
+    try {
+      const rect: formInfo.Rect = await formProvider.getFormRect(formId);
+      if (rect.width <= 0 || rect.height <= 0) {
+        hilog.warn(DOMAIN, TAG, 'requestOverflow skipped, bad form size');
+        return;
+      }
+      // 2*2 widgets may overflow up to 150% in each direction; stay inside that.
+      const area: formInfo.Rect = {
+        left: -0.2 * rect.width,
+        top: -0.25 * rect.height,
+        width: 1.4 * rect.width,
+        height: 1.45 * rect.height
+      };
+      await formProvider.requestOverflow(formId, {
+        area: area,
+        duration: OVERFLOW_DURATION_MS,
+        useDefaultAnimation: true
+      });
+      hilog.info(DOMAIN, TAG, 'requestOverflow ok for %{public}s', formId);
+    } catch (e) {
+      const err = e as BusinessError;
+      // 801 = device does not support interactive widgets (e.g. some emulators).
+      hilog.warn(DOMAIN, TAG, 'requestOverflow failed: %{public}d %{public}s', err.code, err.message);
     }
   }
 
@@ -200,7 +293,7 @@ export class WidgetController {
     const sessionId = TripSessionStore.getSessionId(ctx, config);
     if (sessionId.length === 0) {
       const empty = new WidgetView();
-      empty.message = 'No trip staged yet. Open Sixth Sense to plan one.';
+      empty.message = 'No trip staged yet. Open SIXT to plan one.';
       return empty;
     }
     try {
@@ -216,23 +309,62 @@ export class WidgetController {
 
   static fromTrip(trip: TripState): WidgetView {
     const card = trip.widget_card;
+    const world = trip.world;
     const view = new WidgetView();
     view.hasTrip = true;
     view.sessionId = trip.session_id;
+    view.status = trip.status;
     view.badge = card.badge;
     view.carTitle = card.car_title;
     view.carSubtitle = trip.vehicle ? trip.vehicle.subtitle : '';
     view.totalPrice = card.total_price;
     view.pickupSummary = card.pickup_summary;
+    view.pickupAt = trip.pickup_at;
+    view.dateRange = `${WidgetController.shortDate(trip.pickup_at)} → ${WidgetController.shortDate(trip.return_at)}`;
     view.primaryCta = card.primary_cta;
     view.upgradeHint = card.upgrade_hint;
     view.swapOfferId = trip.dream_upgrade ? trip.dream_upgrade.offer_id : '';
+    if (world) {
+      view.tripTitle = world.destination_name;
+      view.weatherLabel = world.weather_label;
+      const hours = Math.floor(world.drive_minutes / 60);
+      const mins = Math.round(world.drive_minutes % 60);
+      const border = world.cross_border ? ` · ${world.cross_border_country}` : '';
+      view.routeLabel = `${Math.round(world.one_way_km)} km · ${hours}h ${mins}m${border}`;
+      view.isWinter = world.is_winter;
+    }
+    const chosen: string[] = [];
+    WidgetController.selectedLabels(trip.protections, chosen);
+    WidgetController.selectedLabels(trip.addons, chosen);
+    view.addonsLabel = chosen.join(' · ');
+    view.bayHint = trip.digital_key ? trip.digital_key.bay_hint : '';
     view.isMock = trip.mode === 'fast_mock';
     view.imgName = card.car_image_url; // replaced by a local image key in push()
     return view;
   }
 
-  // MOCK DATA: local stand-in for GET /v1/trip until the backend serves /v1/* routes.
+  private static selectedLabels(options: ConfigOption[] | undefined, out: string[]): void {
+    if (!options) {
+      return;
+    }
+    for (const o of options) {
+      if (o.selected) {
+        out.push(o.label);
+      }
+    }
+  }
+
+  // "2026-12-03 19:00" -> "Dec 3 19:00"
+  private static shortDate(value: string): string {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const m = new RegExp('^\\d{4}-(\\d{2})-(\\d{2})[ T](\\d{2}:\\d{2})').exec(value ?? '');
+    if (!m) {
+      return value ?? '';
+    }
+    return `${months[Number.parseInt(m[1]) - 1]} ${Number.parseInt(m[2])} ${m[3]}`;
+  }
+
+  // MOCK DATA: local stand-in for GET /v1/trip when backend.json sets use_mock: true.
   private static mockView(ctx: common.Context): WidgetView {
     const confirmed = TripSessionStore.getString(ctx, KEY_MOCK_STATUS, 'staged') === 'confirmed';
     const swapped = TripSessionStore.getBool(ctx, KEY_MOCK_SWAPPED, false);
@@ -240,15 +372,36 @@ export class WidgetController {
     view.hasTrip = true;
     view.isMock = true;
     view.sessionId = 'mock-session';
+    view.status = confirmed ? 'confirmed' : 'staged';
     view.badge = confirmed ? 'CONFIRMED' : 'STAGED';
-    view.carTitle = swapped ? 'Porsche Cayenne' : 'BMW X3 M50';
+    view.carTitle = swapped ? 'Porsche Cayenne' : 'BMW X3 xDrive';
     view.carSubtitle = 'SUV · Automatic';
-    view.totalPrice = swapped ? '911.40 EUR' : '724.29 EUR';
-    view.pickupSummary = 'MUC T2 · Fri 19:00';
+    view.totalPrice = swapped ? '707.08 EUR' : '358.08 EUR';
+    view.pickupSummary = 'MUC Airport · Thu 19:00';
+    view.pickupAt = '2026-12-03 19:00';
+    view.dateRange = 'Dec 3 19:00 → Dec 6 18:00';
     view.primaryCta = confirmed ? 'Unlock Key' : 'Confirm';
     view.upgradeHint = (swapped || confirmed) ? '' : 'Swap to Porsche Cayenne?';
     view.swapOfferId = (swapped || confirmed) ? '' : 'mock-upgrade';
+    view.tripTitle = 'St. Anton am Arlberg, Austria';
+    view.weatherLabel = 'Moderate snowfall · -6.2°C';
+    view.routeLabel = '216 km · 2h 42m · Austria';
+    view.addonsLabel = 'All Inclusive Protection · Ski rack · Snow chains';
+    view.bayHint = confirmed ? 'MUC T2 · Deck P20 · Bay 14' : '';
+    view.isWinter = true;
     return view;
+  }
+
+  private static async pushAll(ctx: common.Context, view: WidgetView): Promise<void> {
+    const imageUrl = view.imgName;
+    for (const formId of TripSessionStore.getFormIds(ctx)) {
+      view.imgName = imageUrl;
+      await WidgetController.push(ctx, formId, view);
+    }
+    if (TripSessionStore.getFormIds(ctx).length === 0) {
+      view.imgName = '';
+      TripSessionStore.write(ctx, KEY_LAST_VIEW, JSON.stringify(view));
+    }
   }
 
   private static async push(ctx: common.Context, formId: string, view: WidgetView,
@@ -285,9 +438,10 @@ export class WidgetController {
         readTimeout: 8000
       });
       if (resp.responseCode !== 200) {
+        hilog.warn(DOMAIN, TAG, 'Car image HTTP %{public}d', resp.responseCode);
         return -1;
       }
-      const path = `${ctx.tempDir}/widget_car.img`;
+      const path = `${ctx.tempDir}/widget_car_${Date.now()}.img`;
       const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
       fs.writeSync(file.fd, resp.result as ArrayBuffer);
       fs.closeSync(file);

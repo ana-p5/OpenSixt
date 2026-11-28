@@ -1,10 +1,10 @@
 // SIXT Sixth Sense service widget (2x4). Data comes from SixthSenseFormAbility via
 // formBindingData; field names match WidgetView in WidgetController.ets.
 
-const SIXT_ORANGE: string = '#FF5F00';
-const storage: LocalStorage = new LocalStorage();
+const CARD_ORANGE: string = '#FF5F00';
+const cardStorage: LocalStorage = new LocalStorage();
 
-@Entry(storage)
+@Entry(cardStorage)
 @Component
 struct WidgetCard {
   @LocalStorageProp('hasTrip') hasTrip: boolean = false;
@@ -29,11 +29,11 @@ struct WidgetCard {
     });
   }
 
-  private openApp(): void {
+  private openApp(screen: string = 'copilot'): void {
     postCardAction(this, {
       action: 'router',
       abilityName: 'EntryAbility',
-      params: { from: 'widget' }
+      params: { from: 'widget', screen: screen }
     });
   }
 
@@ -47,7 +47,7 @@ struct WidgetCard {
     if (this.badge === 'CANCELLED') {
       return '#8A8A8A';
     }
-    return SIXT_ORANGE;
+    return CARD_ORANGE;
   }
 
   @Builder
@@ -56,7 +56,7 @@ struct WidgetCard {
       Text('SIXT')
         .fontSize(13)
         .fontWeight(FontWeight.Bolder)
-        .fontColor(SIXT_ORANGE)
+        .fontColor(CARD_ORANGE)
       Text('Sixth Sense')
         .fontSize(11)
         .fontColor('#99FFFFFF')
@@ -114,10 +114,10 @@ struct WidgetCard {
           .height(56)
           .objectFit(ImageFit.Contain)
       } else {
-        Image($r('app.media.startIcon'))
-          .width(40)
-          .height(40)
-          .opacity(0.6)
+        Image($r('app.media.sixt_car'))
+          .width(84)
+          .height(36)
+          .objectFit(ImageFit.Contain)
       }
     }
     .width('100%')
@@ -144,13 +144,13 @@ struct WidgetCard {
         .height(28)
         .layoutWeight(1)
         .fontColor(Color.White)
-        .backgroundColor(SIXT_ORANGE)
+        .backgroundColor(CARD_ORANGE)
         .enabled(!this.busy)
         .onClick(() => {
           if (this.primaryCta === 'Confirm') {
             this.sendAction('confirm');
           } else {
-            this.openApp();
+            this.openApp(this.primaryCta === 'Unlock Key' ? 'cockpit' : 'copilot');
           }
         })
     }
@@ -191,6 +191,6 @@ struct WidgetCard {
     .width('100%')
     .height('100%')
     .padding(12)
-    .backgroundColor('#141414')
+    .backgroundColor('#08090C')
   }
 }

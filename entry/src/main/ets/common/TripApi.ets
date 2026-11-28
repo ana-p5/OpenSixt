@@ -1,7 +1,7 @@
 import { http } from '@kit.NetworkKit';
-import { ApiError, ConfirmRequest, CopilotRequest, TripState } from './Types';
+import { ApiError, ConfirmRequest, CopilotRequest, HealRequest, SenseRequest, TripState } from './Types';
 
-const TIMEOUT_MS = 8000;
+const TIMEOUT_MS = 30000;
 
 export class TripApiError extends Error {
   status: number;
@@ -29,6 +29,28 @@ export class TripApi {
   confirm(sessionId: string): Promise<TripState> {
     const body: ConfirmRequest = { session_id: sessionId, sms_opt_in: true };
     return this.call(http.RequestMethod.POST, '/v1/confirm', JSON.stringify(body));
+  }
+
+  // POST /v1/sense with a demo preset and no device context (used by the surfaces test screen).
+  senseDemo(deviceId: string, preset: string, fastMock: boolean): Promise<TripState> {
+    const body: SenseRequest = {
+      device_id: deviceId,
+      calendar_events: [],
+      ocr_texts: [],
+      photos: [],
+      location: null,
+      shared_items: [],
+      voice_prompt: '',
+      demo_preset: preset,
+      fast_mock: fastMock
+    };
+    return this.call(http.RequestMethod.POST, '/v1/sense', JSON.stringify(body));
+  }
+
+  // POST /v1/heal (e.g. trigger "flight_delay")
+  heal(sessionId: string, trigger: string, detail: string): Promise<TripState> {
+    const body: HealRequest = { session_id: sessionId, trigger: trigger, detail: detail };
+    return this.call(http.RequestMethod.POST, '/v1/heal', JSON.stringify(body));
   }
 
   // POST /v1/copilot with swap_offer_id (widget "Swap" action)

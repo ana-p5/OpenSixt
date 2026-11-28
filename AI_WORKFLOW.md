@@ -22,6 +22,7 @@ This project uses AI-assisted development. Keep this document current and public
 | --- | --- | --- | --- | --- |
 | 2026-11-28 | Claude Code (Opus 5.5) | Init git repo, push scaffolding | `.gitignore` additions (signing material, macOS) | User confirmed push to GitHub |
 | 2026-11-28 | Claude Code (Opus 5.5) | FormKit home-screen widget driven by `GET /v1/trip/{session_id}` | `common/Types.ets`, `common/TripApi.ets`, `common/BackendConfig.ets`, `widgets/*`, `form_config.json`, `module.json5` (form extension + INTERNET) | `devecocli build` passes; installed on DevEco emulator "Phone API24"; `bm dump` shows form extension registered. Widget rendering and tap actions not yet verified on the home screen |
+| 2026-11-28 | Claude Code (Opus 5.5) | Rename app to SIXT; implement all widget variants and Live View | 2×2, 4×4, API 20 interactive (LiveForm) widgets, `WidgetUpdater`, `LiveViewService`, surfaces test panel, `TripApi.senseDemo/heal` | `devecocli build` passes; installed on DevEco emulator; both form and liveForm extensions registered (`bm dump`); 2×4 widget seen rendering live backend data on home screen. 2×2/4×4/interactive widgets and Live View not yet checked by the user |
 
 ## Workflow
 

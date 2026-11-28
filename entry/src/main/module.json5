@@ -55,6 +55,12 @@
         ]
       },
       {
+        "name": "SixthSenseLiveFormAbility",
+        "srcEntry": "./ets/widgets/liveform/SixthSenseLiveFormAbility.ets",
+        "description": "$string:liveform_desc",
+        "type": "liveForm"
+      },
+      {
         "name": "EntryBackupAbility",
         "srcEntry": "./ets/entrybackupability/EntryBackupAbility.ets",
         "type": "backup",

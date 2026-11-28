@@ -14,7 +14,7 @@
     },
     {
       "name": "widget_display_name",
-      "value": "Sixth Sense Trip"
+      "value": "SIXT Trip"
     },
     {
       "name": "widget_desc",
@@ -27,6 +27,34 @@
     {
       "name": "internet_reason",
       "value": "Load your staged trip from the Sixth Sense backend"
+    },
+    {
+      "name": "widget_compact_name",
+      "value": "SIXT Status"
+    },
+    {
+      "name": "widget_compact_desc",
+      "value": "Compact trip status and pickup countdown"
+    },
+    {
+      "name": "widget_dashboard_name",
+      "value": "SIXT Trip Dashboard"
+    },
+    {
+      "name": "widget_dashboard_desc",
+      "value": "Car, weather, route and add-ons with 1-tap actions"
+    },
+    {
+      "name": "widget_key_name",
+      "value": "SIXT Key (interactive)"
+    },
+    {
+      "name": "widget_key_desc",
+      "value": "Tap to see your car drive out of the card"
+    },
+    {
+      "name": "liveform_desc",
+      "value": "SIXT interactive widget animation"
     }
   ]
 }
