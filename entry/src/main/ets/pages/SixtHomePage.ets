@@ -8,7 +8,11 @@ import { TripApi } from '../common/TripApi';
 import { CopilotRequest, HealRequest, PhotoInput, TripState } from '../common/Types';
 import { CarBrowseSheet } from '../components/CarBrowseSheet';
 import {
+  COLOR_BG_BOTTOM,
+  COLOR_BG_MID,
+  COLOR_BG_TOP,
   COLOR_CARD,
+  COLOR_CHIP,
   COLOR_DANGER,
   COLOR_ELEVATED,
   COLOR_GREEN,
@@ -18,6 +22,8 @@ import {
   COLOR_MUTED,
   COLOR_OBSIDIAN,
   COLOR_ORANGE,
+  COLOR_ORANGE_DIM,
+  COLOR_STAGE_GLOW,
   COLOR_SURFACE,
   COLOR_TEXT_PRIMARY,
   COLOR_TEXT_SECONDARY,
@@ -25,7 +31,24 @@ import {
   CTA_HEIGHT,
   RADIUS_SHEET,
   SPACE_GUTTER,
-  TOP_BAR_HEIGHT
+  TOP_BAR_HEIGHT,
+  TYPE_BODY,
+  TYPE_CAPTION,
+  TYPE_DISPLAY,
+  TYPE_PRICE,
+  TYPE_SUB,
+  TYPE_TITLE,
+  PriceValue,
+  STUDIO_COPPER,
+  STUDIO_COPPER_CLEAR,
+  STUDIO_STOPS_BOTTOM,
+  STUDIO_STOPS_FLOOR,
+  STUDIO_STOPS_MID,
+  STUDIO_STOPS_TOP,
+  formatMoney,
+  formatPriceLabel,
+  parsePrice,
+  rentalDays
 } from '../components/Theme';
 import { CalendarService } from '../services/CalendarService';
 import { ContextResult } from '../services/ContextResult';
@@ -69,6 +92,49 @@ function emptyCopilotRequest(sessionId: string): CopilotRequest {
   };
 }
 
+// Start-screen line-up: official SIXT fleet photos served by the SIXT CDN (same source the
+// backend uses for offers). Loaded at runtime; the bundled car illustration is the fallback.
+// Front three-quarter views (not side views), so the line-up faces the viewer.
+const SHOWCASE_CENTER: string =
+  'https://www.sixt.com/fileadmin2/files/global/user_upload/fleet/png/1050x600/bmw-m440i-grancoupe-4d-grey-2023.png';
+const SHOWCASE_LEFT: string =
+  'https://www.sixt.com/fileadmin2/files/global/user_upload/fleet/png/1050x600/hyundai-kona-suv-black-2024.png';
+const SHOWCASE_RIGHT: string =
+  'https://www.sixt.com/fileadmin2/files/global/user_upload/fleet/png/1050x600/audi-q7-suv-4d-white-2023-JV.png';
+
+// Shared styles (ArkUI @Extend = reusable modifiers; arguments re-evaluate on state changes).
+@Extend(Button)
+function ctaStyle(filled: boolean) {
+  .width('100%')
+  .height(CTA_HEIGHT)
+  .fontSize(TYPE_BODY + 2)
+  .fontWeight(FontWeight.Bold)
+  .fontColor(COLOR_TEXT_PRIMARY)
+  .backgroundColor(filled ? COLOR_ORANGE : COLOR_CARD)
+  .border({ width: filled ? 0 : 1, color: COLOR_HAIRLINE })
+}
+
+@Extend(Text)
+function pillStyle(fg: ResourceColor, bg: ResourceColor) {
+  .fontSize(TYPE_CAPTION + 1)
+  .fontWeight(FontWeight.Medium)
+  .fontColor(fg)
+  .backgroundColor(bg)
+  .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+  .borderRadius(20)
+  .maxLines(1)
+  .textOverflow({ overflow: TextOverflow.Ellipsis })
+}
+
+@Extend(Text)
+function quietStyle(accent: boolean) {
+  .fontSize(TYPE_CAPTION + 1)
+  .fontColor(accent ? COLOR_ORANGE : COLOR_MUTED)
+  .textAlign(TextAlign.Center)
+  .maxLines(2)
+  .width('100%')
+}
+
 @Entry
 @Component
 struct SixtHomePage {
@@ -77,7 +143,9 @@ struct SixtHomePage {
 
   // Core booking state
   @State activeTrip: TripState | null = null;
-  @State busy: boolean = false;
+  @State @Watch('onBusyChange') busy: boolean = false;
+  // Headlight brightness on the start screen (blinks while searching).
+  @State lightLevel: number = 1;
   @State busyLabel: string = '';
   @State quietNote: string = '';
   @State carImageFailed: boolean = false;
@@ -537,15 +605,14 @@ struct SixtHomePage {
         if (this.activeTrip === null || this.activeTrip.status === 'cancelled') {
           this.idleStage()
         } else if (this.activeTrip.status === 'confirmed') {
-          this.bookedStage(this.activeTrip as TripState)
+          this.bookedStage()
         } else {
-          this.stagedStage(this.activeTrip as TripState)
+          this.stagedStage()
         }
       }
       .width('100%')
       .height('100%')
-      .padding({ left: SPACE_GUTTER, right: SPACE_GUTTER, top: 12, bottom: 28 })
-      .backgroundColor(COLOR_OBSIDIAN)
+      .padding({ top: 8 })
 
       if (this.showVoiceFallbackSheet) {
         this.voiceFallbackOverlay()
@@ -557,7 +624,11 @@ struct SixtHomePage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(COLOR_OBSIDIAN)
+    // Graphite-to-obsidian gradient instead of flat black.
+    .linearGradient({
+      angle: 180,
+      colors: [[COLOR_BG_TOP, 0.0], [COLOR_BG_MID, 0.45], [COLOR_BG_BOTTOM, 1.0]]
+    })
   }
 
   @Builder
@@ -578,246 +649,415 @@ struct SixtHomePage {
           .borderRadius(4)
       }
       Blank()
-      Text('⋯')
-        .fontSize(24)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(COLOR_MUTED)
-        .padding({ left: 10, right: 4, top: 4, bottom: 4 })
-        .onClick(() => {
-          this.showFleetBrowse = false;
-          this.showMenu = true;
-        })
+      // HarmonyOS system "more" symbol in a 40 vp touch target.
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
+          .fontSize(22)
+          .fontColor([COLOR_TEXT_SECONDARY])
+      }
+      .width(40)
+      .height(40)
+      .backgroundColor(Color.Transparent)
+      .onClick(() => {
+        this.showFleetBrowse = false;
+        this.showMenu = true;
+      })
     }
     .width('100%')
     .height(TOP_BAR_HEIGHT)
+    .padding({ left: SPACE_GUTTER, right: SPACE_GUTTER - 8 })
     .alignItems(VerticalAlign.Center)
   }
 
-  @Builder
-  carSpotlight(imageUrl: string) {
-    if (imageUrl.length > 0 && !this.carImageFailed) {
-      Image(imageUrl)
-        .alt($r('app.media.sixt_car'))
-        .width('100%')
-        .height(175)
-        .objectFit(ImageFit.Contain)
-        .onError(() => {
-          this.carImageFailed = true;
-        })
+  // Headlights blink while "SEARCHING", glow steadily otherwise.
+  onBusyChange(): void {
+    const ui: UIContext = this.getUIContext();
+    if (this.busy && this.activeTrip === null) {
+      this.lightLevel = 1;
+      ui.animateTo({ duration: 650, curve: Curve.EaseInOut, iterations: -1, playMode: PlayMode.Alternate }, () => {
+        this.lightLevel = 0.2;
+      });
     } else {
-      Image($r('app.media.sixt_car'))
-        .width('82%')
-        .height(145)
-        .objectFit(ImageFit.Contain)
+      ui.animateTo({ duration: 200 }, () => {
+        this.lightLevel = 1;
+      });
     }
   }
 
-  // State 1 — Idle (Zero-Friction Trigger)
+  // ---- Shared stage building blocks ----
+  // Builders below read @State directly (no value parameters): ArkUI does not re-render
+  // @Builder content that only depends on by-value arguments.
+
+  private price(): PriceValue | null {
+    return this.activeTrip !== null ? parsePrice(this.activeTrip.total_price) : null;
+  }
+
+  private perDay(): number {
+    const p: PriceValue | null = this.price();
+    if (p === null || this.activeTrip === null) {
+      return 0;
+    }
+    return p.amount / rentalDays(this.activeTrip.pickup_at, this.activeTrip.return_at);
+  }
+
+  private perDayWhole(): string {
+    return `${Math.floor(this.perDay())}`;
+  }
+
+  private perDayCents(): string {
+    const p: PriceValue | null = this.price();
+    const cents: string = this.perDay().toFixed(2).split('.')[1];
+    return `.${cents} ${p !== null ? formatMoney(0, p.code).split(' ')[1] ?? '€' : '€'}`;
+  }
+
+  private perDayLabel(): string {
+    const p: PriceValue | null = this.price();
+    return p !== null ? `${formatMoney(this.perDay(), p.code)} / day` : '';
+  }
+
+  private totalLabel(): string {
+    const p: PriceValue | null = this.price();
+    if (p === null) {
+      return this.activeTrip !== null ? formatPriceLabel(this.activeTrip.total_price) : '';
+    }
+    return `${formatMoney(p.amount, p.code)} total`;
+  }
+
+  // ---- Start screen: SIXT fleet line-up; searching headlights ----
+
+  // Path commands are in px: scale the 134x60 design coordinates by the screen density.
+  private lightPath(design: string, scale: number = 1): string {
+    const k: number = this.getUIContext().vp2px(1) * scale;
+    return design.replace(new RegExp('-?\\d+(\\.\\d+)?', 'g'), (n: string) => `${(Number.parseFloat(n) * k).toFixed(1)}`);
+  }
+
+  // One angular LED headlight (generic shape, no brand marks); mirrored for the right side.
+  // Glow = wide, faint copies of the outline (blur/shadow would light up the whole box).
+  @Builder
+  headlight(mirror: boolean) {
+    Stack() {
+      ForEach([[14, 0.08], [9, 0.14], [5, 0.3]], (g: number[]) => {
+        Shape() {
+          Path()
+            .commands(this.lightPath('M6 40 L46 13 L122 7 L128 21 L102 47 L20 53 Z'))
+            .fillOpacity(0)
+            .stroke(Color.White)
+            .strokeOpacity(g[1])
+            .strokeWidth(g[0])
+            .strokeLineJoin(LineJoinStyle.Round)
+        }
+        .width(134)
+        .height(60)
+      }, (g: number[]) => `${g[0]}`)
+      Shape() {
+        Path()
+          .commands(this.lightPath('M6 40 L46 13 L122 7 L128 21 L102 47 L20 53 Z'))
+          .fillOpacity(0)
+          .stroke(Color.White)
+          .strokeWidth(2)
+          .strokeLineJoin(LineJoinStyle.Round)
+        Path()
+          .commands(this.lightPath('M36 28 L46 45 M56 22 L66 42 M94 15 L86 37'))
+          .stroke(Color.White)
+          .strokeWidth(3)
+          .strokeLineCap(LineCapStyle.Round)
+      }
+      .width(134)
+      .height(60)
+    }
+    .width(134)
+    .height(60)
+    .scale({ x: mirror ? -1 : 1, y: 1 })
+    .opacity(this.lightLevel)
+  }
+
+  // Start-screen showcase: three SIXT fleet photos from the SIXT CDN (loaded at runtime,
+  // not bundled), arranged like a studio line-up.
+  // mirror: flip horizontally so the right-hand car also faces in towards the viewer.
+  @Builder
+  showcaseCar(url: string, width: number, x: number, y: number, z: number, mirror: boolean) {
+    Image(url)
+      .alt($r('app.media.sixt_car'))
+      .width(width)
+      .aspectRatio(1.75)
+      .objectFit(ImageFit.Contain)
+      .scale({ x: mirror ? -1 : 1, y: 1 })
+      .offset({ x: x, y: y })
+      .zIndex(z)
+  }
+
   @Builder
   idleStage() {
-    Column({ space: 24 }) {
-      Blank()
-      Image($r('app.media.sixt_car'))
-        .width('72%')
-        .height(120)
-        .objectFit(ImageFit.Contain)
-        .opacity(this.busy ? 0.95 : 0.8)
+    Column({ space: 18 }) {
+      Text('YOUR NEXT CAR.\nONE TAP.')
+        .visibility(this.busy ? Visibility.Hidden : Visibility.Visible)
+        .fontSize(30)
+        .fontWeight(FontWeight.Bolder)
+        .lineHeight(34)
+        .fontColor(COLOR_TEXT_PRIMARY)
+        .textAlign(TextAlign.Center)
+        .width('100%')
+        .margin({ top: 8 })
 
-      Button(this.busy ? (this.busyLabel.length > 0 ? this.busyLabel : 'Finding your car…') : 'Get my car',
-        { type: ButtonType.Capsule })
+      // Cars (idle) or colour-cycling headlights (searching) directly on the page background.
+      Stack() {
+        if (this.busy) {
+          Column({ space: 22 }) {
+            Row({ space: 24 }) {
+              this.headlight(false)
+              this.headlight(true)
+            }
+            .scale({ x: 0.85, y: 0.85 })
+            Text('SEARCHING')
+              .fontSize(28)
+              .fontWeight(FontWeight.Bolder)
+              .letterSpacing(6)
+              .fontColor(COLOR_TEXT_PRIMARY)
+              .textShadow({ radius: 18, color: '#CCFFFFFF', offsetX: 0, offsetY: 0 })
+              .opacity(this.lightLevel)
+          }
+          .alignItems(HorizontalAlign.Center)
+        } else {
+          Stack() {
+            this.showcaseCar(SHOWCASE_LEFT, 250, -92, -34, 1, false)
+            this.showcaseCar(SHOWCASE_RIGHT, 250, 92, -34, 1, false)
+            this.showcaseCar(SHOWCASE_CENTER, 340, 0, 38, 2, false)
+          }
+          .width('100%')
+          .height('100%')
+        }
+      }
+      .width('100%')
+      .layoutWeight(1)
+
+      // White-outline CTA (SIXT+ style on dark).
+      Button(this.busy ? 'Searching…' : 'Get my car', { type: ButtonType.Capsule })
         .width('100%')
         .height(CTA_HEIGHT)
-        .fontSize(19)
+        .fontSize(TYPE_BODY + 2)
         .fontWeight(FontWeight.Bold)
         .fontColor(COLOR_TEXT_PRIMARY)
-        .backgroundColor(COLOR_ORANGE)
+        .backgroundColor(Color.Transparent)
+        .border({ width: 1.5, color: COLOR_TEXT_PRIMARY })
         .enabled(!this.busy)
+        .opacity(this.busy ? 0.5 : 1)
         .onClick(() => {
           this.getMyCar();
         })
-
-      Text(this.quietNote.length > 0 ? this.quietNote : 'Private · on-device context')
-        .fontSize(13)
-        .fontColor(this.quietNote.length > 0 ? COLOR_ORANGE : COLOR_MUTED)
-        .textAlign(TextAlign.Center)
-        .maxLines(2)
-      Blank()
+      if (this.quietNote.length > 0) {
+        Text(this.quietNote)
+          .quietStyle(true)
+      }
     }
     .width('100%')
     .layoutWeight(1)
-    .alignItems(HorizontalAlign.Center)
+    .padding({ left: SPACE_GUTTER, right: SPACE_GUTTER, top: 4, bottom: 24 })
+  }
+
+  // ---- Car offer card (SIXT "studio" card) ----
+
+  @Builder
+  chip(icon: Resource, label: string) {
+    Row({ space: 6 }) {
+      SymbolGlyph(icon)
+        .fontSize(14)
+        .fontColor([COLOR_TEXT_PRIMARY])
+      Text(label)
+        .fontSize(TYPE_CAPTION + 1)
+        .fontColor(COLOR_TEXT_PRIMARY)
+    }
+    .height(28)
+    .padding({ left: 10, right: 10 })
+    .borderRadius(14)
+    .backgroundColor(COLOR_CHIP)
+  }
+
+  @Builder
+  carCard() {
+    if (this.activeTrip !== null) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        // Studio light: graphite top, blue-grey floor, dark base for the price.
+        Column()
+          .width('100%')
+          .height('100%')
+          .linearGradient({
+            angle: 180,
+            colors: [[STUDIO_STOPS_TOP, 0.0], [STUDIO_STOPS_MID, 0.42], [STUDIO_STOPS_FLOOR, 0.72],
+              [STUDIO_STOPS_BOTTOM, 1.0]]
+          })
+        // Warm copper light from the top-right corner.
+        Column()
+          .width('100%')
+          .height('100%')
+          .radialGradient({
+            center: ['100%', '0%'],
+            radius: '90%',
+            colors: [[STUDIO_COPPER, 0.0], [STUDIO_COPPER_CLEAR, 1.0]]
+          })
+
+        Column() {
+          Text(this.activeTrip.vehicle.title)
+            .fontSize(26)
+            .fontWeight(FontWeight.Bolder)
+            .fontColor(COLOR_TEXT_PRIMARY)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(this.activeTrip.vehicle.subtitle)
+            .fontSize(TYPE_SUB)
+            .fontColor(COLOR_TEXT_PRIMARY)
+            .opacity(0.85)
+            .maxLines(1)
+            .margin({ top: 4 })
+
+          Flex({ wrap: FlexWrap.Wrap }) {
+            Text(this.activeTrip.status !== 'confirmed' ? 'Car found'
+              : (this.isHealed(this.activeTrip) ? 'Rebooked' : 'Booked'))
+              .fontSize(TYPE_CAPTION + 1)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(COLOR_TEXT_PRIMARY)
+              .height(28)
+              .padding({ left: 10, right: 10 })
+              .borderRadius(14)
+              .backgroundColor(this.activeTrip.status === 'confirmed'
+                ? (this.isHealed(this.activeTrip) ? COLOR_HEAL_BLUE : COLOR_GREEN) : COLOR_ORANGE)
+              .maxLines(1)
+              .margin({ right: 8, bottom: 8 })
+            this.chip($r('sys.symbol.person'), `${this.activeTrip.vehicle.passengers}`)
+            Blank().width(6)
+            this.chip($r('sys.symbol.bag'), `${this.activeTrip.vehicle.bags}`)
+            Blank().width(6)
+            this.chip($r('sys.symbol.steeringwheel'), this.activeTrip.vehicle.transmission === 'Automatic' ? 'Auto' : this.activeTrip.vehicle.transmission)
+          }
+          .width('100%')
+          .margin({ top: 14 })
+
+          if (this.activeTrip.vehicle.image_url.length > 0 && !this.carImageFailed) {
+            Image(this.activeTrip.vehicle.image_url)
+              .alt($r('app.media.sixt_car'))
+              .width('100%')
+              .layoutWeight(1)
+              .objectFit(ImageFit.Contain)
+              .onError(() => {
+                this.carImageFailed = true;
+              })
+          } else {
+            Image($r('app.media.sixt_car'))
+              .width('70%')
+              .layoutWeight(1)
+              .objectFit(ImageFit.Contain)
+              .alignSelf(ItemAlign.Center)
+          }
+
+          // Booked: show where to pick up (bay / heal note); staged: station and time.
+          Text(this.activeTrip.status === 'confirmed'
+            ? this.bookedStatusLabel(this.activeTrip).replace(new RegExp('^Booked\\s*·\\s*'), '')
+            : this.pickupOneLiner(this.activeTrip))
+            .fontSize(TYPE_SUB)
+            .fontColor(COLOR_TEXT_PRIMARY)
+            .opacity(0.85)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          // SIXT price: two equal halves in one row, same size ("57.05 € / day" | "228.21 € total").
+          Row() {
+            Text(this.perDayLabel())
+              .fontSize(19)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(COLOR_ORANGE)
+              .maxLines(1)
+              .layoutWeight(1)
+            Text(this.totalLabel())
+              .fontSize(19)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(COLOR_TEXT_PRIMARY)
+              .textAlign(TextAlign.End)
+              .maxLines(1)
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .margin({ top: 6 })
+        }
+        .width('100%')
+        .height('100%')
+        .padding(20)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .borderRadius(24)
+      .clip(true)
+    }
   }
 
   // State 2 — Staged (One-Click Booking + Single Voice Mic)
   @Builder
-  stagedStage(trip: TripState) {
-    Column({ space: 14 }) {
-      Blank()
-      this.carSpotlight(trip.vehicle.image_url)
-
-      Column({ space: 6 }) {
-        Text(trip.vehicle.title)
-          .fontSize(28)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(COLOR_TEXT_PRIMARY)
-          .textAlign(TextAlign.Center)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-        Text(this.pickupOneLiner(trip))
-          .fontSize(14)
-          .fontColor(COLOR_MUTED)
-          .textAlign(TextAlign.Center)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-        Text(trip.total_price)
-          .fontSize(24)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(COLOR_TEXT_PRIMARY)
-          .margin({ top: 4 })
-
-        if (trip.dream_upgrade !== null) {
-          Text(`Swap to ${trip.dream_upgrade.title} →`)
-            .fontSize(13)
-            .fontColor(COLOR_ORANGE)
-            .margin({ top: 4 })
-            .onClick(() => {
-              this.swapDreamUpgrade();
-            })
-        }
+  stagedStage() {
+    Column({ space: 16 }) {
+      this.carCard()
+      if (this.activeTrip !== null && this.activeTrip.dream_upgrade !== null) {
+        Text(`Swap to ${this.activeTrip.dream_upgrade.title}`)
+          .fontSize(TYPE_SUB)
+          .fontColor(COLOR_ORANGE)
+          .onClick(() => {
+            this.swapDreamUpgrade();
+          })
       }
-      .width('100%')
-      .alignItems(HorizontalAlign.Center)
-
-      Blank()
-
       Button(this.busy ? (this.busyLabel.length > 0 ? this.busyLabel : 'Booking…') : 'Book now',
         { type: ButtonType.Capsule })
-        .width('100%')
-        .height(CTA_HEIGHT)
-        .fontSize(19)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(COLOR_TEXT_PRIMARY)
-        .backgroundColor(COLOR_ORANGE)
+        .ctaStyle(true)
         .enabled(!this.busy)
         .onClick(() => {
           this.bookNow();
         })
-
-      // Single circular Voice Mic control (CoreSpeechKit ASR)
-      Column({ space: 6 }) {
-        Button(this.listening ? '■' : '🎙', { type: ButtonType.Circle })
-          .width(52)
-          .height(52)
-          .fontSize(20)
-          .fontColor(COLOR_TEXT_PRIMARY)
-          .backgroundColor(this.listening ? COLOR_ORANGE : COLOR_CARD)
-          .border({ width: 1, color: this.listening ? COLOR_ORANGE : COLOR_HAIRLINE })
-          .enabled(!this.busy)
-          .onClick(() => {
-            this.toggleVoiceMic();
-          })
-
-        if (this.listening || this.partialTranscript.length > 0 || this.quietNote.length > 0) {
-          Text(this.partialTranscript.length > 0
-            ? `"${this.partialTranscript}"`
-            : (this.listening ? 'Listening…' : this.quietNote))
-            .fontSize(12)
-            .fontColor(this.listening ? COLOR_ORANGE : COLOR_MUTED)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
+      // Voice "Ask SIXT" is paused for now; status notes (errors, swaps) still show here.
+      if (this.quietNote.length > 0) {
+        Text(this.quietNote)
+          .fontSize(TYPE_CAPTION + 1)
+          .fontColor(COLOR_MUTED)
+          .maxLines(2)
+          .textAlign(TextAlign.Center)
       }
-      .alignItems(HorizontalAlign.Center)
-      .margin({ top: 6 })
     }
     .width('100%')
     .layoutWeight(1)
+    .padding({ left: SPACE_GUTTER, right: SPACE_GUTTER, top: 8, bottom: 20 })
     .alignItems(HorizontalAlign.Center)
   }
 
   // State 3 — Booked (Drive Away / Digital Key)
   @Builder
-  bookedStage(trip: TripState) {
+  bookedStage() {
     Column({ space: 16 }) {
-      Text(this.bookedStatusLabel(trip))
-        .fontSize(13)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.isHealed(trip) ? COLOR_TEXT_PRIMARY : COLOR_GREEN)
-        .backgroundColor(this.isHealed(trip) ? COLOR_HEAL_BLUE : COLOR_GREEN_DIM)
-        .padding({ left: 14, right: 14, top: 6, bottom: 6 })
-        .borderRadius(20)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .margin({ top: 12 })
-
-      Blank()
-      this.carSpotlight(trip.vehicle.image_url)
-
-      Column({ space: 6 }) {
-        Text(trip.vehicle.title)
-          .fontSize(28)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(COLOR_TEXT_PRIMARY)
-          .textAlign(TextAlign.Center)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-        Text(this.pickupOneLiner(trip))
-          .fontSize(14)
-          .fontColor(COLOR_MUTED)
-          .textAlign(TextAlign.Center)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .width('100%')
-      .alignItems(HorizontalAlign.Center)
-
-      Blank()
-
-      Column({ space: 8 }) {
-        Button(this.keyLocked ? 'Unlock' : 'Lock', { type: ButtonType.Capsule })
-          .width('100%')
-          .height(CTA_HEIGHT)
-          .fontSize(19)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(COLOR_TEXT_PRIMARY)
-          .backgroundColor(this.keyLocked ? COLOR_ORANGE : COLOR_CARD)
-          .border({ width: this.keyLocked ? 0 : 1, color: COLOR_HAIRLINE })
-          .enabled(!this.busy)
-          .onClick(() => {
-            this.toggleKeyLock();
-          })
-
-        Text(this.quietNote.length > 0 ? this.quietNote : 'Simulated key')
-          .fontSize(12)
-          .fontColor(COLOR_MUTED)
-      }
-      .width('100%')
-      .alignItems(HorizontalAlign.Center)
-
-      Row({ space: 20 }) {
+      this.carCard()
+      Button(this.keyLocked ? 'Unlock' : 'Lock', { type: ButtonType.Capsule })
+        .ctaStyle(this.keyLocked)
+        .enabled(!this.busy)
+        .onClick(() => {
+          this.toggleKeyLock();
+        })
+      Row({ space: 16 }) {
         Text('Share key')
-          .fontSize(13)
+          .fontSize(TYPE_CAPTION + 1)
           .fontColor(COLOR_TEXT_SECONDARY)
           .onClick(() => {
             this.shareCoDriverKey();
           })
         Text('·')
-          .fontSize(13)
+          .fontSize(TYPE_CAPTION + 1)
           .fontColor(COLOR_MUTED)
-        Text(this.cancelArmed ? `Confirm cancel (${this.cancelFeePreview})` : 'Cancel')
-          .fontSize(13)
+        Text(this.cancelArmed ? `Confirm cancel (${formatPriceLabel(this.cancelFeePreview)})` : 'Cancel')
+          .fontSize(TYPE_CAPTION + 1)
           .fontColor(this.cancelArmed ? COLOR_DANGER : COLOR_MUTED)
           .onClick(() => {
             this.handleCancelTap();
           })
       }
-      .margin({ top: 6 })
+      .justifyContent(FlexAlign.Center)
+      Text(this.quietNote.length > 0 ? this.quietNote : 'Simulated key')
+        .quietStyle(false)
     }
     .width('100%')
     .layoutWeight(1)
+    .padding({ left: SPACE_GUTTER, right: SPACE_GUTTER, top: 8, bottom: 20 })
     .alignItems(HorizontalAlign.Center)
   }
 

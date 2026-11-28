@@ -14,6 +14,8 @@ import { METHOD_PLAN_TRIP, WidgetPlanRunner } from '../widgets/WidgetPlanRunner'
 const DOMAIN = 0x0000;
 // App background (matches SixtHomePage OBSIDIAN) so the system bar areas aren't white.
 const APP_BACKGROUND = '#08090C';
+// Matches the page gradient (Theme COLOR_BG_TOP / COLOR_BG_BOTTOM) so the bars blend in.
+const STATUS_BAR_COLOR = '#191C24';
 
 // Reply to the One Tap widget's 'call' event (the widget does not read it).
 class CallAck implements rpc.Parcelable {
@@ -108,7 +110,7 @@ export default class EntryAbility extends UIAbility {
       const mainWindow = windowStage.getMainWindowSync();
       mainWindow.setWindowBackgroundColor(APP_BACKGROUND);
       mainWindow.setWindowSystemBarProperties({
-        statusBarColor: APP_BACKGROUND,
+        statusBarColor: STATUS_BAR_COLOR,
         statusBarContentColor: '#FFFFFF',
         navigationBarColor: APP_BACKGROUND,
         navigationBarContentColor: '#FFFFFF'
