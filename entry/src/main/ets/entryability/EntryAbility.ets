@@ -1,8 +1,10 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
+import { HealAlertService } from '../services/HealAlertService';
 import { PermissionService } from '../services/PermissionService';
 import { ShareService } from '../services/ShareService';
+import { TripWatchService } from '../services/TripWatchService';
 import { WidgetLaunch } from '../widgets/WidgetLaunch';
 
 const DOMAIN = 0x0000;
@@ -30,6 +32,8 @@ export default class EntryAbility extends UIAbility {
 
   onDestroy(): void {
     ShareService.unregisterKnockShare();
+    TripWatchService.stopForegroundTimer();
+    HealAlertService.shutdown();
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
   }
 

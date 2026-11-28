@@ -37,9 +37,12 @@ function parseIsoMs(iso: string, fallbackMs: number): number {
   return Number.isNaN(parsed) ? fallbackMs : parsed;
 }
 
-// Reads upcoming trip events (-> SenseRequest.calendar_events) and writes back
-// confirmed SIXT rentals (TripState.calendar_writeback) via @kit.CalendarKit.
+// Reads upcoming trip events (-> SenseRequest.calendar_events), writes back
+// confirmed SIXT rentals (TripState.calendar_writeback), and updates existing
+// SIXT calendar events in place when /v1/heal shifts pickup times, via @kit.CalendarKit.
 export class CalendarService {
+  private static lastRentalEventId: number = -1;
+
   // Handoff contract method: 1-line call returning upcoming 14-day events
   // with graceful demo fallback if permission is denied or calendar is empty.
   static async readUpcomingTripEvents(
@@ -196,6 +199,9 @@ export class CalendarService {
         reminderTime: [30]
       };
       const eventId: number = await calendar.addEvent(nativeEvent);
+      if (eventId >= 0) {
+        CalendarService.lastRentalEventId = eventId;
+      }
       p2Info(TAG, `writeBack succeeded: eventId=${eventId} title="${event.title}"`);
       return eventId >= 0;
     } catch (err) {
@@ -203,5 +209,97 @@ export class CalendarService {
       p2Error(TAG, `writeBack failed: code=${bizErr.code} msg=${bizErr.message}`);
       return false;
     }
+  }
+
+  // Updates the previously written SIXT rental event in place when /v1/heal rebooks
+  // pickup/return times; falls back to creating a new event if none exists yet.
+  static async syncHealedRental(event: CalendarEventInput, ctx?: common.Context): Promise<boolean> {
+    const resolved: common.Context | null = PermissionService.resolveContext(ctx);
+    if (resolved === null) {
+      p2Warn(TAG, 'syncHealedRental: no context available');
+      return false;
+    }
+    return CalendarService.updateOrWriteBack(resolved, event);
+  }
+
+  // Updates an existing SIXT calendar event via calendar.updateEvent(), or inserts one.
+  static async updateOrWriteBack(ctx: common.Context, event: CalendarEventInput): Promise<boolean> {
+    try {
+      const hasWrite: boolean = PermissionService.isGranted('ohos.permission.WRITE_CALENDAR') ||
+        await PermissionService.ensurePermissions(CALENDAR_PERMISSIONS);
+      if (!hasWrite) {
+        p2Warn(TAG, `updateOrWriteBack denied (WRITE_CALENDAR) for "${event.title}"`);
+        return false;
+      }
+
+      const nowMs: number = Date.now();
+      const startMs: number = parseIsoMs(event.start_iso, nowMs + 60 * 60 * 1000);
+      const endMs: number = parseIsoMs(event.end_iso, startMs + DEFAULT_EVENT_DURATION_MS);
+      const safeEndMs: number = endMs > startMs ? endMs : startMs + DEFAULT_EVENT_DURATION_MS;
+
+      const mgr: calendarManager.CalendarManager = calendarManager.getCalendarManager(ctx);
+      const calendar: calendarManager.Calendar = await mgr.getCalendar();
+
+      let targetId: number = CalendarService.lastRentalEventId;
+      if (targetId < 0) {
+        targetId = await CalendarService.findExistingSixtEventId(calendar);
+      }
+
+      if (targetId >= 0) {
+        const nativeLocation: calendarManager.Location = {
+          location: event.location
+        };
+        const updatedEvent: calendarManager.Event = {
+          id: targetId,
+          title: event.title,
+          description: 'Auto-updated by SIXT Sixth Sense Self-Healing',
+          type: calendarManager.EventType.NORMAL,
+          startTime: startMs,
+          endTime: safeEndMs,
+          location: nativeLocation,
+          reminderTime: [30]
+        };
+        try {
+          await calendar.updateEvent(updatedEvent);
+          CalendarService.lastRentalEventId = targetId;
+          p2Info(TAG, `REAL calendar.updateEvent succeeded: eventId=${targetId} title="${event.title}"`);
+          return true;
+        } catch (updateErr) {
+          const bizErr: BusinessError = updateErr as BusinessError;
+          p2Warn(TAG, `updateEvent failed (id=${targetId}, code=${bizErr.code}); falling back to addEvent`);
+          CalendarService.lastRentalEventId = -1;
+        }
+      }
+
+      return CalendarService.writeBack(ctx, event);
+    } catch (err) {
+      const bizErr: BusinessError = err as BusinessError;
+      p2Error(TAG, `updateOrWriteBack failed: code=${bizErr.code} msg=${bizErr.message}`);
+      return false;
+    }
+  }
+
+  private static async findExistingSixtEventId(calendar: calendarManager.Calendar): Promise<number> {
+    try {
+      const nowMs: number = Date.now();
+      const windowStart: number = nowMs - MS_PER_DAY;
+      const windowEnd: number = nowMs + 30 * MS_PER_DAY;
+      const filter: calendarManager.EventFilter = calendarManager.EventFilter.filterByTime(windowStart, windowEnd);
+      const events: calendarManager.Event[] = await calendar.getEvents(filter);
+      for (const ev of events) {
+        const title: string = ev.title !== undefined ? ev.title.toLowerCase() : '';
+        if (title.includes('sixt') && ev.id !== undefined && ev.id >= 0) {
+          return ev.id;
+        }
+      }
+    } catch (err) {
+      const bizErr: BusinessError = err as BusinessError;
+      p2Warn(TAG, `findExistingSixtEventId failed: code=${bizErr.code} msg=${bizErr.message}`);
+    }
+    return -1;
+  }
+
+  static trackedRentalEventId(): number {
+    return CalendarService.lastRentalEventId;
   }
 }

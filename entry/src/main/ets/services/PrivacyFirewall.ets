@@ -313,13 +313,18 @@ export class PrivacyFirewall {
     return new FirewallResult(request, privacy, simulatedSources);
   }
 
-  // POST /v1/heal body for a geofence arrival.
-  static buildGeofenceHeal(sessionId: string, geofenceEvent: string): HealRequest {
+  // POST /v1/heal body for any contract trigger ("flight_delay" | "traffic_jam" | "weather_alert" | "geofence_arrival").
+  static buildHealRequest(sessionId: string, trigger: string, detail: string): HealRequest {
     return {
       session_id: sessionId,
-      trigger: 'geofence_arrival',
-      detail: geofenceEvent
+      trigger: trigger,
+      detail: detail
     };
+  }
+
+  // POST /v1/heal body for a geofence arrival.
+  static buildGeofenceHeal(sessionId: string, geofenceEvent: string): HealRequest {
+    return PrivacyFirewall.buildHealRequest(sessionId, 'geofence_arrival', geofenceEvent);
   }
 
   // POST /v1/copilot body that adds the co-driver ("AD") after Knock-to-Share.
