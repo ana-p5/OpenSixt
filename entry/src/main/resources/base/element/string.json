@@ -11,6 +11,22 @@
     {
       "name": "EntryAbility_label",
       "value": "label"
+    },
+    {
+      "name": "widget_display_name",
+      "value": "Sixth Sense Trip"
+    },
+    {
+      "name": "widget_desc",
+      "value": "Your staged SIXT rental with 1-tap confirm"
+    },
+    {
+      "name": "form_ability_desc",
+      "value": "SIXT Sixth Sense trip widget"
+    },
+    {
+      "name": "internet_reason",
+      "value": "Load your staged trip from the Sixth Sense backend"
     }
   ]
 }

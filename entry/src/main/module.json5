@@ -35,7 +35,25 @@
         ]
       }
     ],
+    "requestPermissions": [
+      {
+        "name": "ohos.permission.INTERNET"
+      }
+    ],
     "extensionAbilities": [
+      {
+        "name": "SixthSenseFormAbility",
+        "srcEntry": "./ets/widgets/SixthSenseFormAbility.ets",
+        "description": "$string:form_ability_desc",
+        "type": "form",
+        "exported": true,
+        "metadata": [
+          {
+            "name": "ohos.extension.form",
+            "resource": "$profile:form_config"
+          }
+        ]
+      },
       {
         "name": "EntryBackupAbility",
         "srcEntry": "./ets/entrybackupability/EntryBackupAbility.ets",

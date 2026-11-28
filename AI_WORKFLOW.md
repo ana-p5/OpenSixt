@@ -6,18 +6,22 @@ This project uses AI-assisted development. Keep this document current and public
 
 | Model, agent, MCP server, or Agent Skill | Version or source | Role in the project |
 | --- | --- | --- |
-| [Tool name] | [Version/source] | [Ideation, implementation, review, testing, debugging, etc.] |
+| Claude Code (Claude Opus 5.5) | Anthropic, Claude desktop app (Code tab) | Implementation, build/debug, documentation |
+| `ohos-app-dev` Agent Skill | Bundled with the hackathon starter | Build/install/verify workflow for the ordinary app |
+| `devecocli` | 1.3.12 | Build, docs search, device install/launch |
 
 ## Important prompts and instructions
 
 - `AGENTS.md` - repository-wide hackathon constraints and working agreement.
-- [Summarize the important project prompt or reusable instruction. Include the full public-safe text when practical.]
+- Team API contract `v1` ("SIXT Sixth Sense", shared by a teammate): 6 endpoints returning a flat `TripState`. Types mirrored in `entry/src/main/ets/common/Types.ets`.
+- Person 3 task: "Have a look at the API contract and from the GET request do the widgets. Use whatever fields u need."
 
 ## AI-assisted work log
 
 | Date | Tool/model | Request or task | Generated or changed | Human review and validation |
 | --- | --- | --- | --- | --- |
-| [YYYY-MM-DD] | [Tool/model] | [Prompt summary] | [Files/design/code] | [How it was checked] |
+| 2026-11-28 | Claude Code (Opus 5.5) | Init git repo, push scaffolding | `.gitignore` additions (signing material, macOS) | User confirmed push to GitHub |
+| 2026-11-28 | Claude Code (Opus 5.5) | FormKit home-screen widget driven by `GET /v1/trip/{session_id}` | `common/Types.ets`, `common/TripApi.ets`, `common/BackendConfig.ets`, `widgets/*`, `form_config.json`, `module.json5` (form extension + INTERNET) | `devecocli build` passes; installed on DevEco emulator "Phone API24"; `bm dump` shows form extension registered. Widget rendering and tap actions not yet verified on the home screen |
 
 ## Workflow
 
@@ -35,11 +39,11 @@ This project uses AI-assisted development. Keep this document current and public
 
 ## Unsuccessful approaches
 
-- [What was tried, why it failed, and what changed afterward.]
+- `ohpm install` timed out repeatedly: Node connected to the ohpm CDN over IPv6, which was unreachable on the venue network. Building with `NODE_OPTIONS=--dns-result-order=ipv4first` fixed it.
 
 ## Known limitations
 
-- [Product, platform, model, data, testing, or tooling limitation.]
+- On 2026-11-28 the team backend did not serve `/v1/*` routes yet (404), so the widget runs on a clearly labelled local MOCK `TripState` (`use_mock: true`) until they exist.
 
 ## Lessons learned
 
