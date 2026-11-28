@@ -8,6 +8,7 @@ import {
   CalendarEventInput,
   CopilotRequest,
   DeviceLocationInput,
+  HealRequest,
   KnockSharePayload,
   PhotoInput
 } from '../common/Types';
@@ -15,11 +16,13 @@ import { AgentMemoryService } from '../services/AgentMemoryService';
 import { CalendarService } from '../services/CalendarService';
 import { ContextResult } from '../services/ContextResult';
 import { DEMO_GEOFENCE_EVENT } from '../services/DemoFixtures';
+import { HealAlertReport, HealAlertService } from '../services/HealAlertService';
 import { LocationService } from '../services/LocationService';
 import { MediaVisionService } from '../services/MediaVisionService';
 import { PermissionReport, PermissionService } from '../services/PermissionService';
 import { FirewallResult, PrivacyFirewall, PrivacyFirewallOptions } from '../services/PrivacyFirewall';
 import { ShareService } from '../services/ShareService';
+import { TripWatchConfig, TripWatchService, WatchCheckReport } from '../services/TripWatchService';
 
 const DEBUG_SESSION_ID: string = 'debug-session';
 const MAX_LOG_CHARS: number = 6000;
@@ -145,6 +148,93 @@ struct DevServicesPage {
           const result: FirewallResult = await PrivacyFirewall.buildSenseWithReport(opts, this.ctx());
           return `simulated=[${result.simulatedSources.join(',')}] privacy=${JSON.stringify(result.privacy)} ` +
             `req=${JSON.stringify(result.request)}`;
+        })
+        this.actionButton('Start Watchdog', async (): Promise<string> => {
+          const cfg: TripWatchConfig = new TripWatchConfig();
+          cfg.sessionId = DEBUG_SESSION_ID;
+          cfg.flightCode = 'LH123';
+          cfg.pollIntervalMs = 30000;
+          const scheduled: boolean = await TripWatchService.startWatching(
+            cfg,
+            (req: HealRequest, report: WatchCheckReport) => {
+              this.append(`[Watchdog HEAL] req=${JSON.stringify(req)} note=${report.note}`);
+              const healedCal: CalendarEventInput = {
+                title: 'SIXT Pickup · BMW X3 M50 (Self-Healed)',
+                location: 'Munich Airport T2 · Deck P20',
+                start_iso: '2026-12-04T21:00:00+01:00',
+                end_iso: '2026-12-07T18:00:00+01:00'
+              };
+              HealAlertService.dispatchHealAlert(
+                `SIXT Self-Healed · ${req.trigger}`,
+                req.detail,
+                `Heads up. ${req.detail}. Your BMW X3 M50 pickup has been shifted to 21:00 and your calendar is updated.`,
+                healedCal,
+                this.ctx(),
+                false
+              ).then((alertReport: HealAlertReport) => {
+                this.append(`[HealAlert] ${JSON.stringify(alertReport)}`);
+              }).catch((err: Error) => {
+                this.append(`[HealAlert ERROR] ${err.message}`);
+              });
+            },
+            this.ctx()
+          );
+          return `Watchdog active (WorkScheduler=${scheduled}, fgPoll=30s)`;
+        })
+        this.actionButton('Check Now (Live)', async (): Promise<string> => {
+          const report: WatchCheckReport = await TripWatchService.checkNow(this.ctx());
+          return JSON.stringify(report);
+        })
+        this.actionButton('Stop Watchdog', async (): Promise<string> => {
+          TripWatchService.stopWatching(true, this.ctx());
+          return 'Watchdog + WorkScheduler stopped';
+        })
+        this.actionButton('Sim Delay + Heal', async (): Promise<string> => {
+          const req: HealRequest = TripWatchService.simulateFlightDelay(DEBUG_SESSION_ID, 'LH123', 120);
+          const healedCal: CalendarEventInput = {
+            title: 'SIXT Pickup · BMW X3 M50 (Healed +2h)',
+            location: 'Munich Airport T2 · Deck P20',
+            start_iso: '2026-12-04T21:00:00+01:00',
+            end_iso: '2026-12-07T18:00:00+01:00'
+          };
+          const alertReport: HealAlertReport = await HealAlertService.dispatchHealAlert(
+            'LH123 Delayed +2h · Auto-Rebooked',
+            'Pickup shifted to 21:00 · BMW X3 M50 + Ski Rack preserved',
+            'Your Lufthansa flight L H 1 2 3 is delayed two hours. I shifted your BMW X3 M50 pickup to nine P M and updated your HarmonyOS calendar.',
+            healedCal,
+            this.ctx(),
+            false
+          );
+          return `SIMULATED heal=${JSON.stringify(req)} alert=${JSON.stringify(alertReport)}`;
+        })
+        this.actionButton('Sim Snow + Heal', async (): Promise<string> => {
+          const req: HealRequest = TripWatchService.simulateWeatherAlert(DEBUG_SESSION_ID);
+          const alertReport: HealAlertReport = await HealAlertService.dispatchHealAlert(
+            'Snowfall Alert · St. Anton (-7.5°C)',
+            'Winter tires + AWD verified on your SIXT booking',
+            'Snowfall just hit St. Anton at minus seven degrees. I verified all wheel drive and winter tires on your BMW X3 M50.',
+            null,
+            this.ctx(),
+            false
+          );
+          return `SIMULATED heal=${JSON.stringify(req)} alert=${JSON.stringify(alertReport)}`;
+        })
+        this.actionButton('Update Cal (Heal)', async (): Promise<string> => {
+          const updatedEv: CalendarEventInput = {
+            title: 'SIXT Pickup · BMW X3 M50 (Rebooked 21:00)',
+            location: 'Munich Airport T2 · Deck P20 · Bay 14',
+            start_iso: '2026-12-04T21:00:00+01:00',
+            end_iso: '2026-12-07T18:00:00+01:00'
+          };
+          const ok: boolean = await CalendarService.syncHealedRental(updatedEv, this.ctx());
+          return ok
+            ? `REAL calendar synced (trackedEventId=${CalendarService.trackedRentalEventId()})`
+            : 'syncHealedRental failed (check WRITE_CALENDAR)';
+        })
+        this.actionButton('Call SIXT', async (): Promise<string> => {
+          const supported: boolean = HealAlertService.isVoiceCallSupported();
+          const launched: boolean = await HealAlertService.callSixtStation();
+          return `voiceSupported=${supported} dialerLaunched=${launched}`;
         })
         this.actionButton('Clear log', async (): Promise<string> => {
           this.log = '';
