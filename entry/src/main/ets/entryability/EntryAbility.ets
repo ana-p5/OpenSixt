@@ -3,6 +3,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { PermissionService } from '../services/PermissionService';
 import { ShareService } from '../services/ShareService';
+import { WidgetLaunch } from '../widgets/WidgetLaunch';
 
 const DOMAIN = 0x0000;
 
@@ -16,12 +17,15 @@ export default class EntryAbility extends UIAbility {
     }
     hilog.info(DOMAIN, 'testTag', 'Ability onCreate launchReason=%{public}d', launchParam.launchReason);
     ShareService.handleWant(want);
+    // Opened from a SIXT widget or Live View: expose screen + session_id via AppStorage.
+    WidgetLaunch.handle(this.context, want);
   }
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     PermissionService.setContext(this.context);
     hilog.info(DOMAIN, 'testTag', 'Ability onNewWant launchReason=%{public}d', launchParam.launchReason);
     ShareService.handleWant(want);
+    WidgetLaunch.handle(this.context, want);
   }
 
   onDestroy(): void {
@@ -33,8 +37,7 @@ export default class EntryAbility extends UIAbility {
     // Main window is created, set main page for this ability
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageCreate');
 
-    // P2-DEV-ONLY: start on Person 2's debug page; change back to 'pages/Index' before merging to main.
-    windowStage.loadContent('pages/DevServicesPage', (err) => {
+    windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {
         hilog.error(DOMAIN, 'testTag', 'Failed to load the content. Cause: %{public}s', JSON.stringify(err));
         return;

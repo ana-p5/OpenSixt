@@ -130,6 +130,25 @@
     ],
     "extensionAbilities": [
       {
+        "name": "SixthSenseFormAbility",
+        "srcEntry": "./ets/widgets/SixthSenseFormAbility.ets",
+        "description": "$string:form_ability_desc",
+        "type": "form",
+        "exported": true,
+        "metadata": [
+          {
+            "name": "ohos.extension.form",
+            "resource": "$profile:form_config"
+          }
+        ]
+      },
+      {
+        "name": "SixthSenseLiveFormAbility",
+        "srcEntry": "./ets/widgets/liveform/SixthSenseLiveFormAbility.ets",
+        "description": "$string:liveform_desc",
+        "type": "liveForm"
+      },
+      {
         "name": "EntryBackupAbility",
         "srcEntry": "./ets/entrybackupability/EntryBackupAbility.ets",
         "type": "backup",

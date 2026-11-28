@@ -1,0 +1,45 @@
+# OpenSixt — SIXT Sixth Sense (HarmonyOS)
+
+HarmonyOS app (API 20+, targets 6.1.0(23)) for the team's "SIXT Sixth Sense" trip assistant. The app talks to the team backend through the `v1` API contract; shared types live in `entry/src/main/ets/common/Types.ets`.
+
+## Setup
+
+1. Backend config (local only, git-ignored):
+   ```bash
+   cp entry/src/main/resources/rawfile/backend.example.json entry/src/main/resources/rawfile/backend.json
+   ```
+   - `base_url`: backend base URL (e.g. the current tunnel URL; never commit it)
+   - `demo_session_id`: optional session to show before the app has staged one
+   - `use_mock`: `true` renders a local **MOCK** trip (labelled "MOCK DATA" on the widget) instead of calling the backend
+   - `fast_mock` (optional, default `true`): sent with `POST /v1/sense`; `false` uses the live SIXT Stage MCP
+   - The backend URL and `fast_mock` can also be changed at runtime in the app's test panel (stored on the device, no rebuild), e.g. when the cloudflared tunnel URL changes.
+2. Build and install:
+   ```bash
+   devecocli build
+   devecocli run --skip-build --module entry --device <serial>
+   ```
+   If `ohpm install` times out, the network may be blocking IPv6: prefix the build with `NODE_OPTIONS=--dns-result-order=ipv4first`.
+
+## OS surfaces (Person 3) — `entry/src/main/ets/widgets/`
+
+| Surface | Kit | Files | Data |
+|---|---|---|---|
+| **SIXT One Tap** 2×2 widget | FormKit | `pages/OneTapCard.ets`, `SearchRequestProvider.ets` | tap → car animation while `POST /v1/sense` runs → Success! → tap “Start booking” opens the app (`screen=booking`, `session_id`) and starts the Live View |
+| **SIXT Trip** 2×4 widget | FormKit | `pages/WidgetCard.ets` | `widget_card` + Confirm / Swap |
+| **SIXT Status** 2×2 widget | FormKit | `pages/CompactCard.ets` | badge, car, pickup countdown / bay |
+| **SIXT Trip Dashboard** 4×4 widget | FormKit | `pages/DashboardCard.ets` | + `world` weather/route, add-ons, Open Co-Pilot |
+| **SIXT Key** interactive 2×2 widget | FormKit LiveForm (API 20) | `pages/KeyCard.ets`, `liveform/*` | tap or Confirm → car drives out of the card frame |
+| **Live View** capsule + lock-screen card | LiveViewKit | `LiveViewService.ets` | `live_view` (capsule_text, progress, alert_banner) |
+
+- One Tap: the search runs in `SixthSenseFormAbility` (`WidgetController.startSearch`); the request comes from `SearchRequestProvider.build()` — Person 2 replaces its body with the PrivacyFirewall request. Opening the app from a widget or Live View sets AppStorage `widgetScreen`, `widgetSessionId`, `widgetLaunchSeq` (`WidgetLaunch.ets`) for the app UI to route on.
+- All widgets are served by `SixthSenseFormAbility` and refresh from `GET /v1/trip/{session_id}` (on add, every 30 min, after actions).
+- Actions: Confirm → `POST /v1/confirm`; Swap → `POST /v1/copilot` (`swap_offer_id`); taps open the app (`screen` param: `copilot` / `cockpit`).
+- The car image is downloaded and passed as a `memory://` form image (widgets cannot load network images); fallback is a bundled SIXT car SVG.
+- App integration (Person 4): `WidgetUpdater.pushTripToWidget(ctx, trip)` on every `TripState` change and `LiveViewService.startOrUpdateLiveView(ctx, trip.live_view)` (app must be in the foreground to start a Live View).
+- Live View has no car-rental scenario; it uses `PICK_UP`. Release use needs AGC approval (mainland China only); it works locally for development.
+- The interactive widget animation only runs on devices that support it (others return error 801 and keep the normal widget).
+- `pages/Index.ets` temporarily shows `SurfacesTestPanel` until Person 4's screens land: backend URL + `fast_mock` toggle, and buttons for sense → swap → confirm → heal → two-step cancel against the team backend, each pushing the result to all widgets and the Live View.
+
+## Development platform issues
+
+- `ohpm install` timed out over IPv6 on the venue network; worked with `NODE_OPTIONS=--dns-result-order=ipv4first`.
