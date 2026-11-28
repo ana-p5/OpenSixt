@@ -50,6 +50,8 @@ export class BackendConfig {
       hilog.warn(DOMAIN, TAG, 'No %{public}s found. %{public}s', CONFIG_FILE, JSON.stringify(err));
     }
     try {
+      // Reload from disk so the widget extension process sees runtime overrides written by the app.
+      preferences.removePreferencesFromCacheSync(ctx, { name: PREFS_NAME });
       const p = preferences.getPreferencesSync(ctx, { name: PREFS_NAME });
       const url = BackendConfig.clean(p.getSync(KEY_BASE_URL, '') as string);
       if (url.length > 0) {
@@ -77,6 +79,7 @@ export class BackendConfig {
 
   private static write(ctx: common.Context, key: string, value: preferences.ValueType): void {
     try {
+      preferences.removePreferencesFromCacheSync(ctx, { name: PREFS_NAME });
       const p = preferences.getPreferencesSync(ctx, { name: PREFS_NAME });
       p.putSync(key, value);
       p.flushSync();

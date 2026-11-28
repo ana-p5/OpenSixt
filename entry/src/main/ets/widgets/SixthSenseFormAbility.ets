@@ -26,8 +26,18 @@ export default class SixthSenseFormAbility extends FormExtensionAbility {
     return WidgetController.toBindingData(WidgetController.cachedView(this.context));
   }
 
+  onCastToNormalForm(formId: string): void {
+    hilog.info(DOMAIN, TAG, 'onCastToNormalForm %{public}s', formId);
+    if (formId.length > 0) {
+      TripSessionStore.addFormId(this.context, formId);
+    }
+  }
+
   onUpdateForm(formId: string): void {
     hilog.info(DOMAIN, TAG, 'onUpdateForm %{public}s', formId);
+    if (formId.length > 0) {
+      TripSessionStore.addFormId(this.context, formId);
+    }
     WidgetController.refresh(this.context, formId);
   }
 
@@ -39,6 +49,9 @@ export default class SixthSenseFormAbility extends FormExtensionAbility {
       hilog.warn(DOMAIN, TAG, 'Bad card message: %{public}s', message);
     }
     hilog.info(DOMAIN, TAG, 'onFormEvent %{public}s action=%{public}s', formId, action);
+    if (formId.length > 0) {
+      TripSessionStore.addFormId(this.context, formId);
+    }
     WidgetController.handleAction(this.context, formId, action);
   }
 
