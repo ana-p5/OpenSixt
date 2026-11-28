@@ -7,6 +7,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BackendConfig } from '../common/BackendConfig';
 import { TripApi } from '../common/TripApi';
+import { SearchRequestProvider } from './SearchRequestProvider';
 import { ConfigOption, TripState } from '../common/Types';
 
 const DOMAIN = 0x0002;
@@ -18,11 +19,23 @@ const KEY_LIVE_FORM_IDS = 'live_form_ids';
 const KEY_LAST_VIEW = 'last_view';
 const KEY_MOCK_STATUS = 'mock_status';
 const KEY_MOCK_SWAPPED = 'mock_swapped';
+const KEY_SEARCH_STATE = 'search_state';
+const KEY_SEARCH_STARTED = 'search_started';
+const KEY_SEARCH_ERROR = 'search_error';
+
+// One Tap search states shown on the widget.
+export const SEARCH_IDLE = 'idle';
+export const SEARCH_RUNNING = 'searching';
+export const SEARCH_FOUND = 'found';
+export const SEARCH_ERROR = 'error';
+// A search still "running" after this long was interrupted (e.g. process killed).
+const SEARCH_TIMEOUT_MS = 90000;
 
 export const ACTION_CONFIRM = 'confirm';
 export const ACTION_SWAP = 'swap';
 export const ACTION_REFRESH = 'refresh';
 export const ACTION_ANIMATE = 'animate';
+export const ACTION_SEARCH = 'search';
 
 // Form names from form_config.json
 export const FORM_INTERACTIVE = 'SixthSenseKey';
@@ -51,6 +64,7 @@ export class WidgetView {
   addonsLabel: string = '';
   bayHint: string = '';
   isWinter: boolean = false;
+  searchState: string = SEARCH_IDLE;
   isMock: boolean = false;
   message: string = '';
   busy: boolean = false;
@@ -78,6 +92,7 @@ function copyView(src: WidgetView, dst: WidgetView): void {
   dst.addonsLabel = src.addonsLabel ?? '';
   dst.bayHint = src.bayHint ?? '';
   dst.isWinter = src.isWinter ?? false;
+  dst.searchState = src.searchState ?? SEARCH_IDLE;
   dst.isMock = src.isMock ?? false;
   dst.message = src.message ?? '';
 }
@@ -86,7 +101,7 @@ function copyView(src: WidgetView, dst: WidgetView): void {
 // Session store (shared with the main app: see WidgetUpdater.pushTripToWidget)
 // ---------------------------------------------------------------
 export class TripSessionStore {
-  private static read(ctx: common.Context, key: string, fallback: preferences.ValueType): preferences.ValueType {
+  static read(ctx: common.Context, key: string, fallback: preferences.ValueType): preferences.ValueType {
     try {
       return preferences.getPreferencesSync(ctx, { name: PREFS_NAME }).getSync(key, fallback);
     } catch (err) {
@@ -166,6 +181,7 @@ export class WidgetController {
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'Cached view unreadable: %{public}s', JSON.stringify(err));
     }
+    view.searchState = WidgetController.searchState(ctx);
     if (!view.hasTrip && view.message.length === 0) {
       view.message = 'Loading trip…';
     }
@@ -198,6 +214,10 @@ export class WidgetController {
   static async handleAction(ctx: common.Context, formId: string, action: string): Promise<void> {
     if (action === ACTION_REFRESH) {
       await WidgetController.refresh(ctx, formId);
+      return;
+    }
+    if (action === ACTION_SEARCH) {
+      await WidgetController.startSearch(ctx);
       return;
     }
     if (action === ACTION_ANIMATE) {
@@ -248,6 +268,61 @@ export class WidgetController {
     if (confirmed) {
       await WidgetController.animateLiveForms(ctx);
     }
+  }
+
+  // One Tap: POST /v1/sense from the widget, showing searching -> found / error on every widget.
+  static async startSearch(ctx: common.Context): Promise<void> {
+    if (WidgetController.searchState(ctx) === SEARCH_RUNNING) {
+      return;
+    }
+    TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_RUNNING);
+    TripSessionStore.write(ctx, KEY_SEARCH_STARTED, Date.now());
+    TripSessionStore.write(ctx, KEY_SEARCH_ERROR, '');
+    const searching = WidgetController.cachedView(ctx);
+    searching.message = '';
+    await WidgetController.pushAll(ctx, searching, false);
+
+    const config = BackendConfig.load(ctx);
+    const started = Date.now();
+    try {
+      let view: WidgetView;
+      if (config.useMock) {
+        // MOCK: no backend configured; pretend the agent searched for a moment.
+        await new Promise<void>((resolve: () => void) => setTimeout(resolve, 2500));
+        TripSessionStore.write(ctx, KEY_MOCK_STATUS, 'staged');
+        TripSessionStore.write(ctx, KEY_MOCK_SWAPPED, false);
+        view = WidgetController.mockView(ctx);
+      } else {
+        const request = await SearchRequestProvider.build(ctx, config.fastMock);
+        const trip = await new TripApi(config.baseUrl).sense(request);
+        TripSessionStore.setSessionId(ctx, trip.session_id);
+        view = WidgetController.fromTrip(trip);
+      }
+      TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_FOUND);
+      hilog.info(DOMAIN, TAG, 'One Tap search found %{public}s in %{public}d ms', view.carTitle, Date.now() - started);
+      await WidgetController.pushAll(ctx, view);
+    } catch (err) {
+      const text = WidgetController.errorText(err as Error);
+      hilog.error(DOMAIN, TAG, 'One Tap search failed after %{public}d ms: %{public}s', Date.now() - started, text);
+      TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_ERROR);
+      TripSessionStore.write(ctx, KEY_SEARCH_ERROR, text);
+      const failed = WidgetController.cachedView(ctx);
+      await WidgetController.pushAll(ctx, failed, false);
+    }
+  }
+
+  // Current One Tap state; a search left "running" too long is reported as an error.
+  static searchState(ctx: common.Context): string {
+    const state = TripSessionStore.getString(ctx, KEY_SEARCH_STATE, SEARCH_IDLE);
+    if (state === SEARCH_RUNNING) {
+      const started = TripSessionStore.read(ctx, KEY_SEARCH_STARTED, 0) as number;
+      if (Date.now() - started > SEARCH_TIMEOUT_MS) {
+        TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_ERROR);
+        TripSessionStore.write(ctx, KEY_SEARCH_ERROR, 'Search was interrupted');
+        return SEARCH_ERROR;
+      }
+    }
+    return state;
   }
 
   // Play the API 20 interactive-widget animation on every "SIXT Key" widget.
@@ -392,11 +467,11 @@ export class WidgetController {
     return view;
   }
 
-  private static async pushAll(ctx: common.Context, view: WidgetView): Promise<void> {
+  private static async pushAll(ctx: common.Context, view: WidgetView, remember: boolean = true): Promise<void> {
     const imageUrl = view.imgName;
     for (const formId of TripSessionStore.getFormIds(ctx)) {
       view.imgName = imageUrl;
-      await WidgetController.push(ctx, formId, view);
+      await WidgetController.push(ctx, formId, view, remember);
     }
     if (TripSessionStore.getFormIds(ctx).length === 0) {
       view.imgName = '';
@@ -409,6 +484,10 @@ export class WidgetController {
     const imageUrl = view.imgName;
     view.imgName = '';
     view.formImages = {};
+    view.searchState = WidgetController.searchState(ctx);
+    if (view.searchState === SEARCH_ERROR) {
+      view.message = TripSessionStore.getString(ctx, KEY_SEARCH_ERROR, '');
+    }
     if (imageUrl.startsWith('http')) {
       const fd = await WidgetController.downloadImage(ctx, imageUrl);
       if (fd >= 0) {

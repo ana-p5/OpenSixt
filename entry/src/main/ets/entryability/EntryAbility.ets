@@ -1,6 +1,7 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
+import { WidgetLaunch } from '../widgets/WidgetLaunch';
 
 const DOMAIN = 0x0000;
 
@@ -12,6 +13,12 @@ export default class EntryAbility extends UIAbility {
       hilog.error(DOMAIN, 'testTag', 'Failed to set colorMode. Cause: %{public}s', JSON.stringify(err));
     }
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
+    // Opened from a SIXT widget or Live View: expose screen + session_id via AppStorage.
+    WidgetLaunch.handle(want);
+  }
+
+  onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    WidgetLaunch.handle(want);
   }
 
   onDestroy(): void {

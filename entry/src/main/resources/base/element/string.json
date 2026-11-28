@@ -55,6 +55,14 @@
     {
       "name": "liveform_desc",
       "value": "SIXT interactive widget animation"
+    },
+    {
+      "name": "widget_onetap_name",
+      "value": "SIXT One Tap"
+    },
+    {
+      "name": "widget_onetap_desc",
+      "value": "One tap: your AI agent finds the best car for your trip"
     }
   ]
 }

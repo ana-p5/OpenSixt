@@ -1,6 +1,27 @@
 {
   "forms": [
     {
+      "name": "SixthSenseOneTap",
+      "displayName": "$string:widget_onetap_name",
+      "description": "$string:widget_onetap_desc",
+      "src": "./ets/widgets/pages/OneTapCard.ets",
+      "uiSyntax": "arkts",
+      "window": {
+        "designWidth": 720,
+        "autoDesignWidth": true
+      },
+      "colorMode": "auto",
+      "isDynamic": true,
+      "isDefault": false,
+      "updateEnabled": true,
+      "scheduledUpdateTime": "10:30",
+      "updateDuration": 1,
+      "defaultDimension": "2*2",
+      "supportDimensions": [
+        "2*2"
+      ]
+    },
+    {
       "name": "SixthSenseCard",
       "displayName": "$string:widget_display_name",
       "description": "$string:widget_desc",

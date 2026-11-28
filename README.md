@@ -24,12 +24,14 @@ HarmonyOS app (API 20+, targets 6.1.1(24)) for the team's "SIXT Sixth Sense" tri
 
 | Surface | Kit | Files | Data |
 |---|---|---|---|
+| **SIXT One Tap** 2×2 widget | FormKit | `pages/OneTapCard.ets`, `SearchRequestProvider.ets` | tap → `POST /v1/sense` → Searching… → Car found → tap opens booking (`screen=booking`, `session_id`) |
 | **SIXT Trip** 2×4 widget | FormKit | `pages/WidgetCard.ets` | `widget_card` + Confirm / Swap |
 | **SIXT Status** 2×2 widget | FormKit | `pages/CompactCard.ets` | badge, car, pickup countdown / bay |
 | **SIXT Trip Dashboard** 4×4 widget | FormKit | `pages/DashboardCard.ets` | + `world` weather/route, add-ons, Open Co-Pilot |
 | **SIXT Key** interactive 2×2 widget | FormKit LiveForm (API 20) | `pages/KeyCard.ets`, `liveform/*` | tap or Confirm → car drives out of the card frame |
 | **Live View** capsule + lock-screen card | LiveViewKit | `LiveViewService.ets` | `live_view` (capsule_text, progress, alert_banner) |
 
+- One Tap: the search runs in `SixthSenseFormAbility` (`WidgetController.startSearch`); the request comes from `SearchRequestProvider.build()` — Person 2 replaces its body with the PrivacyFirewall request. Opening the app from a widget or Live View sets AppStorage `widgetScreen`, `widgetSessionId`, `widgetLaunchSeq` (`WidgetLaunch.ets`) for the app UI to route on.
 - All widgets are served by `SixthSenseFormAbility` and refresh from `GET /v1/trip/{session_id}` (on add, every 30 min, after actions).
 - Actions: Confirm → `POST /v1/confirm`; Swap → `POST /v1/copilot` (`swap_offer_id`); taps open the app (`screen` param: `copilot` / `cockpit`).
 - The car image is downloaded and passed as a `memory://` form image (widgets cannot load network images); fallback is a bundled SIXT car SVG.
