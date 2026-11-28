@@ -24,7 +24,8 @@ struct WidgetCard {
   private sendAction(action: string): void {
     postCardAction(this, {
       action: 'message',
-      params: { action: action }
+      // 'cmd', not 'action': params are merged with postCardAction's own 'action' field.
+      params: { cmd: action }
     });
   }
 

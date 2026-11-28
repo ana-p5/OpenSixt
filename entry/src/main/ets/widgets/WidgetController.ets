@@ -152,6 +152,10 @@ export class WidgetController {
       await WidgetController.refresh(ctx, formId);
       return;
     }
+    if (action !== ACTION_CONFIRM && action !== ACTION_SWAP) {
+      hilog.warn(DOMAIN, TAG, 'Ignoring unknown widget action "%{public}s"', action);
+      return;
+    }
     const busyView = WidgetController.cachedView(ctx);
     busyView.busy = true;
     await WidgetController.push(ctx, formId, busyView, false);

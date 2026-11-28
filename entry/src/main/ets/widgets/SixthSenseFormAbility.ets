@@ -8,7 +8,7 @@ const TAG = 'SixthSenseForm';
 const FORM_ID_KEY = 'ohos.extra.param.key.form_identity';
 
 interface CardMessage {
-  action?: string;
+  cmd?: string;
 }
 
 // Home-screen service widget for the staged SIXT trip (@kit.FormKit).
@@ -32,7 +32,7 @@ export default class SixthSenseFormAbility extends FormExtensionAbility {
   onFormEvent(formId: string, message: string): void {
     let action = '';
     try {
-      action = (JSON.parse(message) as CardMessage).action ?? '';
+      action = (JSON.parse(message) as CardMessage).cmd ?? '';
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'Bad card message: %{public}s', message);
     }
