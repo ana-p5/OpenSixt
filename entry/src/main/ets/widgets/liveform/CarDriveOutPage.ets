@@ -58,8 +58,10 @@ struct CarDriveOutPage {
 
   private openApp(): void {
     try {
+      const resolvedBundle: string = this.liveFormContext?.applicationInfo?.name ?? 'com.example.opensixt';
+      const bundleName: string = resolvedBundle.length > 0 ? resolvedBundle : 'com.example.opensixt';
       this.liveFormContext?.startAbilityByLiveForm({
-        bundleName: 'com.example.opensixt',
+        bundleName: bundleName,
         abilityName: 'EntryAbility',
         parameters: { from: 'widget', screen: 'cockpit' }
       }).catch((err: BusinessError) => {

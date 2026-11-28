@@ -1,10 +1,12 @@
 import { common } from '@kit.AbilityKit';
+import { preferences } from '@kit.ArkData';
 import { workScheduler } from '@kit.BackgroundTasksKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { http } from '@kit.NetworkKit';
 import { BackendConfig } from '../common/BackendConfig';
 import { TripApi } from '../common/TripApi';
 import { CalendarEventInput, HealRequest, TripState } from '../common/Types';
+import { WidgetUpdater } from '../widgets/WidgetUpdater';
 import { CalendarService } from './CalendarService';
 import { ContextResult } from './ContextResult';
 import { HealAlertService } from './HealAlertService';
@@ -12,6 +14,8 @@ import { p2Error, p2Info, p2Warn } from './P2Log';
 import { PermissionService } from './PermissionService';
 
 const TAG: string = 'TripWatch';
+const WATCH_PREFS_NAME: string = 'sixt_trip_watch';
+const KEY_WATCH_STATE: string = 'watch_state_json';
 const WORK_ID_TRIP_WATCH: number = 6101;
 const WORK_ABILITY_NAME: string = 'TripWatchWorkAbility';
 const DEFAULT_BUNDLE_NAME: string = 'com.example.opensixt';
@@ -66,6 +70,20 @@ export class WatchCheckReport {
   calendarShiftMinutes: number = 0;
   triggeredHeal: HealRequest | null = null;
   note: string = '';
+}
+
+// Persisted across app restarts and WorkScheduler background wakeups in ArkData preferences.
+interface PersistedWatchState {
+  sessionId?: string;
+  flightCode?: string;
+  destinationName?: string;
+  destinationLat?: number;
+  destinationLon?: number;
+  baselineTempC?: number;
+  baselineIsWinter?: boolean;
+  pollIntervalMs?: number;
+  baselineFlightStartMs?: number;
+  baselineFlightTitle?: string;
 }
 
 // Strict-ArkTS interfaces for Open-Meteo current forecast JSON response
@@ -224,6 +242,7 @@ export class TripWatchService {
     TripWatchService.config = config;
     TripWatchService.listener = onHealTriggered;
     TripWatchService.lastEmittedSignature = '';
+    TripWatchService.persistState(ctx);
 
     await TripWatchService.captureCalendarBaseline(ctx);
 
@@ -254,6 +273,10 @@ export class TripWatchService {
     TripWatchService.listener = null;
     if (cancelBackgroundWork) {
       TripWatchService.cancelWorkScheduler(ctx);
+      TripWatchService.clearPersistedState(ctx);
+      TripWatchService.config = new TripWatchConfig();
+      TripWatchService.baselineFlightStartMs = -1;
+      TripWatchService.baselineFlightTitle = '';
     }
     p2Info(TAG, `watchdog stopped (cancelBackgroundWork=${cancelBackgroundWork})`);
   }
@@ -316,8 +339,7 @@ export class TripWatchService {
   // heal suite (Calendar update, FormKit widget refresh, Live View update, Notification, Haptics, TTS).
   static async executeAutoHeal(
     req: HealRequest,
-    ctx?: common.Context,
-    autoLaunchDialer: boolean = false
+    ctx?: common.Context
   ): Promise<TripState | null> {
     const resolvedCtx: common.Context | null = PermissionService.resolveContext(ctx);
     if (resolvedCtx === null || req.session_id.length === 0) {
@@ -333,14 +355,19 @@ export class TripWatchService {
           req.detail,
           `Heads up. ${req.detail}.`,
           null,
-          resolvedCtx,
-          autoLaunchDialer
+          resolvedCtx
         );
         return null;
       }
       const api: TripApi = new TripApi(backendCfg.baseUrl);
       const healedTrip: TripState = await api.heal(req.session_id, req.trigger, req.detail);
-      await HealAlertService.onTripHealed(healedTrip, resolvedCtx, autoLaunchDialer);
+      await HealAlertService.onTripHealed(healedTrip, resolvedCtx);
+      try {
+        await WidgetUpdater.pushTripToWidget(resolvedCtx, healedTrip);
+      } catch (widgetErr) {
+        const we: BusinessError = widgetErr as BusinessError;
+        p2Warn(TAG, `WidgetUpdater.pushTripToWidget after heal failed: code=${we.code} msg=${we.message}`);
+      }
       p2Info(TAG, `REAL auto-heal succeeded: reservation=${healedTrip.reservation_id} status=${healedTrip.status}`);
       return healedTrip;
     } catch (err) {
@@ -357,11 +384,12 @@ export class TripWatchService {
 
   // Called by TripWatchWorkAbility.onWorkStart() when HarmonyOS wakes the deferred task.
   static async runBackgroundWorkCheck(ctx: common.Context): Promise<WatchCheckReport> {
-    p2Info(TAG, 'WorkScheduler background check executing');
+    TripWatchService.restoreStateIfNeeded(ctx);
+    p2Info(TAG, `WorkScheduler background check executing (session=${TripWatchService.config.sessionId || 'none'})`);
     const report: WatchCheckReport = await TripWatchService.checkNow(ctx);
     if (report.triggeredHeal !== null && TripWatchService.listener === null) {
       if (report.triggeredHeal.session_id.length > 0) {
-        await TripWatchService.executeAutoHeal(report.triggeredHeal, ctx, false);
+        await TripWatchService.executeAutoHeal(report.triggeredHeal, ctx);
       } else {
         await HealAlertService.publishNotification(
           `SIXT Trip Alert · ${report.triggeredHeal.trigger}`,
@@ -378,6 +406,7 @@ export class TripWatchService {
   // 2) On-device Calendar flight-time shift detection
   // 3) Optional Aviationstack live flight delay check (if runtime key set)
   static async checkNow(ctx?: common.Context): Promise<WatchCheckReport> {
+    TripWatchService.restoreStateIfNeeded(ctx);
     const report: WatchCheckReport = new WatchCheckReport();
     report.checkedAtIso = new Date().toISOString();
 
@@ -583,6 +612,7 @@ export class TripWatchService {
       if (TripWatchService.config.flightCode.length === 0 && calRes.value.length > 0) {
         TripWatchService.config.flightCode = extractFlightCode(calRes.value[0].title);
       }
+      TripWatchService.persistState(resolved);
       return;
     }
 
@@ -601,6 +631,7 @@ export class TripWatchService {
         p2Info(TAG, `calendar flight baseline locked: "${flightEv.title}" start=${flightEv.start_iso}`);
       }
     }
+    TripWatchService.persistState(resolved);
   }
 
   private static async detectCalendarFlightShift(ctx?: common.Context): Promise<number> {
@@ -716,6 +747,102 @@ export class TripWatchService {
       cb(req, report);
     }
     return req;
+  }
+
+  private static persistState(ctx?: common.Context): void {
+    const resolved: common.Context | null = PermissionService.resolveContext(ctx);
+    if (resolved === null) {
+      return;
+    }
+    try {
+      preferences.removePreferencesFromCacheSync(resolved, { name: WATCH_PREFS_NAME });
+      const store: preferences.Preferences = preferences.getPreferencesSync(resolved, { name: WATCH_PREFS_NAME });
+      const cfg: TripWatchConfig = TripWatchService.config;
+      const state: PersistedWatchState = {
+        sessionId: cfg.sessionId,
+        flightCode: cfg.flightCode,
+        destinationName: cfg.destinationName,
+        destinationLat: cfg.destinationLat,
+        destinationLon: cfg.destinationLon,
+        baselineTempC: cfg.baselineTempC,
+        baselineIsWinter: cfg.baselineIsWinter,
+        pollIntervalMs: cfg.pollIntervalMs,
+        baselineFlightStartMs: TripWatchService.baselineFlightStartMs,
+        baselineFlightTitle: TripWatchService.baselineFlightTitle
+      };
+      store.putSync(KEY_WATCH_STATE, JSON.stringify(state));
+      store.flushSync();
+    } catch (err) {
+      const bizErr: BusinessError = err as BusinessError;
+      p2Warn(TAG, `persistState failed: code=${bizErr.code} msg=${bizErr.message}`);
+    }
+  }
+
+  private static restoreStateIfNeeded(ctx?: common.Context): boolean {
+    if (TripWatchService.config.sessionId.length > 0) {
+      return false;
+    }
+    const resolved: common.Context | null = PermissionService.resolveContext(ctx);
+    if (resolved === null) {
+      return false;
+    }
+    try {
+      preferences.removePreferencesFromCacheSync(resolved, { name: WATCH_PREFS_NAME });
+      const store: preferences.Preferences = preferences.getPreferencesSync(resolved, { name: WATCH_PREFS_NAME });
+      const raw: string = store.getSync(KEY_WATCH_STATE, '') as string;
+      if (raw.length === 0) {
+        return false;
+      }
+      const parsed: PersistedWatchState = JSON.parse(raw) as PersistedWatchState;
+      const sessionId: string = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : '';
+      if (sessionId.length === 0) {
+        return false;
+      }
+      const cfg: TripWatchConfig = new TripWatchConfig();
+      cfg.sessionId = sessionId;
+      cfg.flightCode = typeof parsed.flightCode === 'string' ? parsed.flightCode : '';
+      cfg.destinationName = (typeof parsed.destinationName === 'string' && parsed.destinationName.length > 0)
+        ? parsed.destinationName
+        : DEFAULT_DEST_NAME;
+      cfg.destinationLat = typeof parsed.destinationLat === 'number' ? parsed.destinationLat : DEFAULT_DEST_LAT;
+      cfg.destinationLon = typeof parsed.destinationLon === 'number' ? parsed.destinationLon : DEFAULT_DEST_LON;
+      cfg.baselineTempC = typeof parsed.baselineTempC === 'number' ? parsed.baselineTempC : 5.0;
+      cfg.baselineIsWinter = parsed.baselineIsWinter === true;
+      cfg.pollIntervalMs = (typeof parsed.pollIntervalMs === 'number' && parsed.pollIntervalMs >= 5000)
+        ? parsed.pollIntervalMs
+        : DEFAULT_FOREGROUND_POLL_MS;
+      TripWatchService.config = cfg;
+      TripWatchService.baselineFlightStartMs = typeof parsed.baselineFlightStartMs === 'number'
+        ? parsed.baselineFlightStartMs
+        : -1;
+      TripWatchService.baselineFlightTitle = typeof parsed.baselineFlightTitle === 'string'
+        ? parsed.baselineFlightTitle
+        : '';
+      p2Info(TAG, `restored persisted TripWatch state: session=${cfg.sessionId} flight=${cfg.flightCode || 'auto'} ` +
+        `baselineMs=${TripWatchService.baselineFlightStartMs}`);
+      return true;
+    } catch (err) {
+      const bizErr: BusinessError = err as BusinessError;
+      p2Warn(TAG, `restoreStateIfNeeded failed: code=${bizErr.code} msg=${bizErr.message}`);
+      return false;
+    }
+  }
+
+  private static clearPersistedState(ctx?: common.Context): void {
+    const resolved: common.Context | null = PermissionService.resolveContext(ctx);
+    if (resolved === null) {
+      return;
+    }
+    try {
+      preferences.removePreferencesFromCacheSync(resolved, { name: WATCH_PREFS_NAME });
+      const store: preferences.Preferences = preferences.getPreferencesSync(resolved, { name: WATCH_PREFS_NAME });
+      store.putSync(KEY_WATCH_STATE, '');
+      store.flushSync();
+      p2Info(TAG, 'cleared persisted TripWatch state');
+    } catch (err) {
+      const bizErr: BusinessError = err as BusinessError;
+      p2Warn(TAG, `clearPersistedState failed: code=${bizErr.code} msg=${bizErr.message}`);
+    }
   }
 
   private static resolveBundleName(ctx?: common.Context): string {
