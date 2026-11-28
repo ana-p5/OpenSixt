@@ -266,7 +266,8 @@ struct SixtHomePage {
   private privacyLine(res: TripPlanResult): string {
     const scanned: number = res.privacy !== null ? res.privacy.raw_items_scanned : 0;
     const lines: number = res.sentRequest !== null ? res.sentRequest.ocr_texts.length : 0;
-    return `Read ${scanned} item(s) and ${res.photosRead} photo(s) on this phone. ` +
+    const photos: string = res.photoSummary.length > 0 ? `${res.photoSummary} ` : '';
+    return `Read ${scanned} item(s) on this phone. ${photos}` +
       `Sent: ${lines} lines of trip needs, 0 photos.`;
   }
 

@@ -1,14 +1,16 @@
-import { common } from '@kit.AbilityKit';
+import { common, Permissions } from '@kit.AbilityKit';
 import { BackendConfig } from '../common/BackendConfig';
 import { TripApi } from '../common/TripApi';
 import { PrivacySummary, SenseRequest, TripState } from '../common/Types';
 import { TripNeeds, LocalNeedsService } from './LocalNeedsService';
-import { MediaVisionService } from './MediaVisionService';
+import { LIBRARY_SCAN_DAYS, LibraryScanReport, MediaVisionService } from './MediaVisionService';
 import { p2Error, p2Info } from './P2Log';
 import { PermissionService } from './PermissionService';
 import { FirewallResult, PrivacyFirewall, PrivacyFirewallOptions } from './PrivacyFirewall';
 
 const TAG: string = 'Planner';
+const PHOTO_LIBRARY_PERMISSION: Permissions[] = ['ohos.permission.READ_IMAGEVIDEO'];
+const FALLBACK_PICK_MAX: number = 5;
 
 export const STEP_COLLECT: number = 0; // calendar, location, shared items, photo text
 export const STEP_ANALYZE: number = 1; // on-device needs extraction
@@ -22,6 +24,7 @@ export class TripPlanResult {
   sentRequest: SenseRequest | null = null; // Exactly what left the device
   privacy: PrivacySummary | null = null; // On-device scan stats
   photosRead: number = 0;
+  photoSummary: string = ''; // Which photo search ran: full library or picker
   simulatedSources: string[] = []; // Inputs that came from demo fallbacks
   trip: TripState | null = null;
   error: string = '';
@@ -30,11 +33,35 @@ export class TripPlanResult {
 // One-tap flow: collect on-device context -> extract needs locally ->
 // send ONLY the needs (as ocr_texts lines) to POST /v1/sense -> suggested car.
 export class TripPlanner {
+  // Photo text for this plan: with full library access, search the last 14 days of photos on this
+  // phone; without it (refused, not allowed for this build, or the search failed), open the photo
+  // picker with a trip hint unless photos were already picked.
+  private static async collectPhotos(ctx: common.UIAbilityContext): Promise<string> {
+    const granted: boolean = await PermissionService.ensurePermissions(PHOTO_LIBRARY_PERMISSION, ctx);
+    const picked: number = MediaVisionService.picked().length;
+    const plusPicked: string = picked > 0 ? ` Plus ${picked} photo(s) you picked.` : '';
+    if (granted) {
+      const scan: LibraryScanReport = await MediaVisionService.scanRecentLibrary(ctx);
+      if (!scan.failed) {
+        return `Searched ${scan.scanned} photo(s) from the last ${LIBRARY_SCAN_DAYS} days: ` +
+          `${scan.matched} had trip text.${plusPicked}`;
+      }
+    }
+    p2Info(TAG, granted ? 'library search failed; using the photo picker' : 'no full photo access; using the photo picker');
+    MediaVisionService.clearLibraryTexts();
+    if (picked === 0) {
+      await MediaVisionService.pickRecentWithHint(FALLBACK_PICK_MAX);
+    }
+    const read: number = MediaVisionService.picked().length;
+    return read > 0 ? `Read text from ${read} photo(s) you picked.` : 'No photos read.';
+  }
+
   static async plan(ctx: common.UIAbilityContext, onProgress: PlanProgress): Promise<TripPlanResult> {
     const result: TripPlanResult = new TripPlanResult();
     PermissionService.setContext(ctx);
 
     onProgress(STEP_COLLECT);
+    result.photoSummary = await TripPlanner.collectPhotos(ctx);
     const fwOpts: PrivacyFirewallOptions = new PrivacyFirewallOptions();
     const collected: FirewallResult = await PrivacyFirewall.buildSenseWithReport(fwOpts, ctx);
     result.privacy = collected.privacy;

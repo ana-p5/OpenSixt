@@ -40,6 +40,7 @@ HarmonyOS app (API 20+, targets 6.1.0(23)) for the team's "SIXT Sixth Sense" tri
 - Live View has no car-rental scenario; it uses `PICK_UP`. Release use needs AGC approval (mainland China only); it works locally for development.
 - The interactive widget animation only runs on devices that support it (others return error 801 and keep the normal widget).
 - `pages/SixtHomePage.ets` is the start screen (SIXT one-tap trip planner with on-device needs extraction); `pages/Index.ets` (`SurfacesTestPanel`) is reachable via Settings → Widgets & Live View panel (backend URL + `fast_mock` toggle, and buttons for sense → swap → confirm → heal → two-step cancel against the team backend, each pushing the result to all widgets and the Live View).
+- Photos on "Plan my trip" (`TripPlanner.collectPhotos`): the app asks for full photo library access (`ohos.permission.READ_IMAGEVIDEO`). If granted, `MediaVisionService.scanRecentLibrary` reads the text of up to 50 of the newest photos from the last 14 days on the phone, and passes on the text of the 3 strongest trip photos (at most 400 characters each). Otherwise the photo picker opens with a trip text hint and a 14-day filter. Photos never leave the phone. **READ_IMAGEVIDEO is a `system_basic` permission that needs an ACL in the signing profile**; whether a DevEco auto-signed debug build can install and use it is not yet verified. If the HAP fails to install, remove that permission from `module.json5`.
 
 ## Open backend gaps (for Person 1)
 
