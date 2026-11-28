@@ -20,7 +20,12 @@ import {
   COLOR_ORANGE,
   COLOR_SURFACE,
   COLOR_TEXT_PRIMARY,
-  COLOR_TEXT_SECONDARY
+  COLOR_TEXT_SECONDARY,
+  CONTROL_HEIGHT,
+  CTA_HEIGHT,
+  RADIUS_SHEET,
+  SPACE_GUTTER,
+  TOP_BAR_HEIGHT
 } from '../components/Theme';
 import { CalendarService } from '../services/CalendarService';
 import { ContextResult } from '../services/ContextResult';
@@ -539,7 +544,7 @@ struct SixtHomePage {
       }
       .width('100%')
       .height('100%')
-      .padding({ left: 24, right: 24, top: 20, bottom: 28 })
+      .padding({ left: SPACE_GUTTER, right: SPACE_GUTTER, top: 12, bottom: 28 })
       .backgroundColor(COLOR_OBSIDIAN)
 
       if (this.showVoiceFallbackSheet) {
@@ -584,6 +589,8 @@ struct SixtHomePage {
         })
     }
     .width('100%')
+    .height(TOP_BAR_HEIGHT)
+    .alignItems(VerticalAlign.Center)
   }
 
   @Builder
@@ -619,7 +626,7 @@ struct SixtHomePage {
       Button(this.busy ? (this.busyLabel.length > 0 ? this.busyLabel : 'Finding your car…') : 'Get my car',
         { type: ButtonType.Capsule })
         .width('100%')
-        .height(60)
+        .height(CTA_HEIGHT)
         .fontSize(19)
         .fontWeight(FontWeight.Bold)
         .fontColor(COLOR_TEXT_PRIMARY)
@@ -688,7 +695,7 @@ struct SixtHomePage {
       Button(this.busy ? (this.busyLabel.length > 0 ? this.busyLabel : 'Booking…') : 'Book now',
         { type: ButtonType.Capsule })
         .width('100%')
-        .height(58)
+        .height(CTA_HEIGHT)
         .fontSize(19)
         .fontWeight(FontWeight.Bold)
         .fontColor(COLOR_TEXT_PRIMARY)
@@ -772,7 +779,7 @@ struct SixtHomePage {
       Column({ space: 8 }) {
         Button(this.keyLocked ? 'Unlock' : 'Lock', { type: ButtonType.Capsule })
           .width('100%')
-          .height(58)
+          .height(CTA_HEIGHT)
           .fontSize(19)
           .fontWeight(FontWeight.Bold)
           .fontColor(COLOR_TEXT_PRIMARY)
@@ -839,16 +846,16 @@ struct SixtHomePage {
         Row({ space: 8 }) {
           TextInput({ text: this.voiceFallbackDraft, placeholder: 'e.g. Upgrade car, add ski rack, lock it in' })
             .layoutWeight(1)
-            .height(42)
+            .height(CONTROL_HEIGHT)
             .fontSize(14)
             .fontColor(COLOR_TEXT_PRIMARY)
             .placeholderColor(COLOR_MUTED)
-            .backgroundColor(COLOR_OBSIDIAN)
+            .backgroundColor(COLOR_ELEVATED)
             .onChange((val: string) => {
               this.voiceFallbackDraft = val;
             })
           Button('Send', { type: ButtonType.Capsule })
-            .height(42)
+            .height(CONTROL_HEIGHT)
             .fontColor(COLOR_TEXT_PRIMARY)
             .backgroundColor(COLOR_ORANGE)
             .onClick(() => {
@@ -863,9 +870,9 @@ struct SixtHomePage {
         .width('100%')
       }
       .width('100%')
-      .padding(20)
+      .padding(SPACE_GUTTER)
       .backgroundColor(COLOR_CARD)
-      .borderRadius({ topLeft: 20, topRight: 20 })
+      .borderRadius({ topLeft: RADIUS_SHEET, topRight: RADIUS_SHEET })
       .border({ width: { top: 1 }, color: COLOR_HAIRLINE })
     }
     .width('100%')
@@ -879,7 +886,7 @@ struct SixtHomePage {
   menuButton(label: string, accent: boolean, onTap: () => void) {
     Button(label, { type: ButtonType.Capsule })
       .width('100%')
-      .height(42)
+      .height(CONTROL_HEIGHT)
       .fontSize(14)
       .fontColor(COLOR_TEXT_PRIMARY)
       .backgroundColor(accent ? COLOR_ORANGE : COLOR_ELEVATED)
@@ -921,23 +928,30 @@ struct SixtHomePage {
   @Builder
   overflowMenuOverlay() {
     Column() {
-      Row() {
+      // Title centered; Done floats on the right without pushing the title off-center.
+      Stack() {
         Text(this.showFleetBrowse ? 'Browse fleet' : 'Options')
           .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor(COLOR_TEXT_PRIMARY)
-        Blank()
-        Text('Done')
-          .fontSize(15)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(COLOR_ORANGE)
-          .onClick(() => {
-            this.showFleetBrowse = false;
-            this.showMenu = false;
-          })
+        Row() {
+          Text('Done')
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COLOR_ORANGE)
+            .padding({ left: 8, top: 8, bottom: 8 })
+            .onClick(() => {
+              this.showFleetBrowse = false;
+              this.showMenu = false;
+            })
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.End)
+        .hitTestBehavior(HitTestMode.Transparent)
       }
       .width('100%')
-      .padding({ left: 20, right: 20, top: 20, bottom: 14 })
+      .height(TOP_BAR_HEIGHT + 12)
+      .padding({ left: SPACE_GUTTER, right: SPACE_GUTTER, top: 8 })
       .border({ width: { bottom: 1 }, color: COLOR_HAIRLINE })
 
       if (this.showFleetBrowse) {
@@ -956,6 +970,7 @@ struct SixtHomePage {
               Text(this.menuNote)
                 .fontSize(13)
                 .fontColor(COLOR_ORANGE)
+                .textAlign(TextAlign.Center)
                 .width('100%')
             }
 
@@ -964,6 +979,7 @@ struct SixtHomePage {
               .fontSize(12)
               .fontColor(COLOR_MUTED)
               .width('100%')
+              .textAlign(TextAlign.Center)
             this.menuButton(`Add trip photos (${this.photosRead} read locally)`, false, () => {
               this.addPhotos();
             })
@@ -976,6 +992,7 @@ struct SixtHomePage {
               .fontSize(12)
               .fontColor(COLOR_MUTED)
               .width('100%')
+              .textAlign(TextAlign.Center)
               .margin({ top: 6 })
             ForEach(TripProfileService.all(), (profile: TripProfile) => {
               this.profileRow(profile)
@@ -1013,13 +1030,15 @@ struct SixtHomePage {
               .fontSize(12)
               .fontColor(COLOR_MUTED)
               .width('100%')
+              .textAlign(TextAlign.Center)
               .margin({ top: 6 })
             TextInput({ text: this.backendUrl, placeholder: 'https://<tunnel-host>' })
-              .height(40)
+              .height(CONTROL_HEIGHT)
               .fontSize(13)
               .fontColor(COLOR_TEXT_PRIMARY)
               .placeholderColor(COLOR_MUTED)
-              .backgroundColor(COLOR_OBSIDIAN)
+              .backgroundColor(COLOR_ELEVATED)
+              .textAlign(TextAlign.Center)
               .onChange((val: string) => {
                 this.backendUrl = val;
               })
@@ -1027,11 +1046,10 @@ struct SixtHomePage {
               BackendConfig.setBaseUrl(this.ctx(), this.backendUrl);
               this.menuNote = 'Backend URL saved';
             })
-            Row() {
+            Row({ space: 12 }) {
               Text('Fast mock (instant demo)')
                 .fontSize(13)
                 .fontColor(COLOR_TEXT_PRIMARY)
-                .layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.fastMock })
                 .selectedColor(COLOR_ORANGE)
                 .onChange((isOn: boolean) => {
@@ -1040,11 +1058,11 @@ struct SixtHomePage {
                 })
             }
             .width('100%')
-            Row() {
+            .justifyContent(FlexAlign.Center)
+            Row({ space: 12 }) {
               Text('Voice replies (TTS)')
                 .fontSize(13)
                 .fontColor(COLOR_TEXT_PRIMARY)
-                .layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.autoTts })
                 .selectedColor(COLOR_ORANGE)
                 .onChange((isOn: boolean) => {
@@ -1052,6 +1070,7 @@ struct SixtHomePage {
                 })
             }
             .width('100%')
+            .justifyContent(FlexAlign.Center)
 
             Row({ space: 20 }) {
               Text('Dev services')
@@ -1072,10 +1091,11 @@ struct SixtHomePage {
                 })
             }
             .width('100%')
+            .justifyContent(FlexAlign.Center)
             .margin({ top: 8, bottom: 24 })
           }
           .width('100%')
-          .padding({ left: 20, right: 20, top: 16, bottom: 32 })
+          .padding({ left: SPACE_GUTTER, right: SPACE_GUTTER, top: 16, bottom: 32 })
         }
         .layoutWeight(1)
       }

@@ -54,3 +54,10 @@ export function formatDriveMinutes(minutes: number): string {
   }
   return `${mins}m`;
 }
+
+// Layout tokens: one gutter, one control height, one CTA height, one sheet radius.
+export const SPACE_GUTTER: number = 24;
+export const CONTROL_HEIGHT: number = 48;
+export const CTA_HEIGHT: number = 58;
+export const RADIUS_SHEET: number = 20;
+export const TOP_BAR_HEIGHT: number = 48;

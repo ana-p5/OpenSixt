@@ -10,6 +10,8 @@ import { VoiceCoPilotService } from '../services/VoiceCoPilotService';
 import { WidgetLaunch } from '../widgets/WidgetLaunch';
 
 const DOMAIN = 0x0000;
+// App background (matches SixtHomePage OBSIDIAN) so the system bar areas aren't white.
+const APP_BACKGROUND = '#08090C';
 
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
@@ -60,7 +62,26 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
+      this.applyDarkSystemBars(windowStage);
     });
+  }
+
+  // Paint the status bar and navigation bar areas in the app's dark background with light icons.
+  private applyDarkSystemBars(windowStage: window.WindowStage): void {
+    try {
+      const mainWindow = windowStage.getMainWindowSync();
+      mainWindow.setWindowBackgroundColor(APP_BACKGROUND);
+      mainWindow.setWindowSystemBarProperties({
+        statusBarColor: APP_BACKGROUND,
+        statusBarContentColor: '#FFFFFF',
+        navigationBarColor: APP_BACKGROUND,
+        navigationBarContentColor: '#FFFFFF'
+      }).catch((err: Error) => {
+        hilog.error(DOMAIN, 'testTag', 'Failed to set system bar colors. Cause: %{public}s', JSON.stringify(err));
+      });
+    } catch (err) {
+      hilog.error(DOMAIN, 'testTag', 'Failed to style the main window. Cause: %{public}s', JSON.stringify(err));
+    }
   }
 
   onWindowStageDestroy(): void {
