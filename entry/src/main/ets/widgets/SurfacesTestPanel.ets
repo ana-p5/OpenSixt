@@ -3,7 +3,7 @@ import { BackendConfig } from '../common/BackendConfig';
 import { TripApi } from '../common/TripApi';
 import { TripState } from '../common/Types';
 import { LiveViewService } from './LiveViewService';
-import { TripSessionStore } from './WidgetController';
+import { TripSessionStore, WidgetController } from './WidgetController';
 import { WidgetUpdater } from './WidgetUpdater';
 
 const SIXT_ORANGE: string = '#FF5F00';
@@ -164,6 +164,16 @@ export struct SurfacesTestPanel {
     });
   }
 
+  // Demo reset: One Tap widget back to "Find my car" and Live View off, ready for the next run.
+  private resetOneTap(): void {
+    this.cancelArmed = false;
+    this.run('Resetting One Tap', async () => {
+      await LiveViewService.stopLiveView();
+      await WidgetController.resetSearch(this.context());
+      return 'One Tap widget reset to "Find my car". Live View stopped. Tap the widget to search again.';
+    });
+  }
+
   private stopLive(): void {
     this.run('Stopping Live View', async () => {
       await LiveViewService.stopLiveView();
@@ -238,6 +248,7 @@ export struct SurfacesTestPanel {
         this.action(this.cancelArmed ? '6. Cancel booking (tap to confirm)' : '6. Cancel booking (POST /v1/cancel)',
           false, () => this.cancel())
         this.action('7. Stop Live View', false, () => this.stopLive())
+        this.action('Reset One Tap widget (for the next demo)', true, () => this.resetOneTap())
 
         Text(this.status)
           .fontSize(12)

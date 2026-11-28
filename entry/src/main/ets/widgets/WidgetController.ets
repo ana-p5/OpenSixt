@@ -319,6 +319,13 @@ export class WidgetController {
     }
   }
 
+  // Demo helper: put One Tap back to "Find my car" (does not touch the backend trip).
+  static async resetSearch(ctx: common.Context): Promise<void> {
+    TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_IDLE);
+    TripSessionStore.write(ctx, KEY_SEARCH_ERROR, '');
+    await WidgetController.pushAll(ctx, WidgetController.cachedView(ctx), false);
+  }
+
   // Current One Tap state; a search left "running" too long is reported as an error.
   static searchState(ctx: common.Context): string {
     const state = TripSessionStore.getString(ctx, KEY_SEARCH_STATE, SEARCH_IDLE);

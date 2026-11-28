@@ -54,10 +54,11 @@ struct OneTapCard {
         .fontColor(ONETAP_ORANGE)
       Blank()
       if (this.searchState === 'found' && this.hasTrip) {
-        Text('↻ New')
+        Text('↻ Search again')
           .fontSize(10)
-          .fontColor('#B3FFFFFF')
-          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+          .fontColor(Color.White)
+          .border({ width: 1, color: '#66FFFFFF', radius: 10 })
+          .padding({ left: 7, right: 7, top: 3, bottom: 3 })
           .onClick(() => this.search())
       }
       if (this.isMock && this.searchState === 'found') {
