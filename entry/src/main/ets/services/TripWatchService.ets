@@ -339,8 +339,7 @@ export class TripWatchService {
   // heal suite (Calendar update, FormKit widget refresh, Live View update, Notification, Haptics, TTS).
   static async executeAutoHeal(
     req: HealRequest,
-    ctx?: common.Context,
-    autoLaunchDialer: boolean = false
+    ctx?: common.Context
   ): Promise<TripState | null> {
     const resolvedCtx: common.Context | null = PermissionService.resolveContext(ctx);
     if (resolvedCtx === null || req.session_id.length === 0) {
@@ -356,14 +355,13 @@ export class TripWatchService {
           req.detail,
           `Heads up. ${req.detail}.`,
           null,
-          resolvedCtx,
-          autoLaunchDialer
+          resolvedCtx
         );
         return null;
       }
       const api: TripApi = new TripApi(backendCfg.baseUrl);
       const healedTrip: TripState = await api.heal(req.session_id, req.trigger, req.detail);
-      await HealAlertService.onTripHealed(healedTrip, resolvedCtx, autoLaunchDialer);
+      await HealAlertService.onTripHealed(healedTrip, resolvedCtx);
       try {
         await WidgetUpdater.pushTripToWidget(resolvedCtx, healedTrip);
       } catch (widgetErr) {
@@ -391,7 +389,7 @@ export class TripWatchService {
     const report: WatchCheckReport = await TripWatchService.checkNow(ctx);
     if (report.triggeredHeal !== null && TripWatchService.listener === null) {
       if (report.triggeredHeal.session_id.length > 0) {
-        await TripWatchService.executeAutoHeal(report.triggeredHeal, ctx, false);
+        await TripWatchService.executeAutoHeal(report.triggeredHeal, ctx);
       } else {
         await HealAlertService.publishNotification(
           `SIXT Trip Alert · ${report.triggeredHeal.trigger}`,

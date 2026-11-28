@@ -3,7 +3,6 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { textToSpeech } from '@kit.CoreSpeechKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { vibrator } from '@kit.SensorServiceKit';
-import { call } from '@kit.TelephonyKit';
 import { CalendarEventInput, TripState } from '../common/Types';
 import { LiveViewResult, LiveViewService } from '../widgets/LiveViewService';
 import { WidgetUpdater } from '../widgets/WidgetUpdater';
@@ -14,7 +13,6 @@ import { PermissionService } from './PermissionService';
 const TAG: string = 'HealAlert';
 const HEAL_NOTIFICATION_ID: number = 6102;
 const VIBRATION_DURATION_MS: number = 600;
-const DEFAULT_SIXT_SUPPORT_PHONE: string = '+498966060060'; // Public SIXT Germany customer service line
 
 export class HealAlertReport {
   calendarUpdated: boolean = false;
@@ -23,8 +21,6 @@ export class HealAlertReport {
   notificationSent: boolean = false;
   vibrated: boolean = false;
   spoken: boolean = false;
-  dialerSupported: boolean = false;
-  dialerLaunched: boolean = false;
   summary: string = '';
 }
 
@@ -33,7 +29,6 @@ export class HealAlertReport {
 // 2. Publishes a high-priority system banner notification (@kit.NotificationKit)
 // 3. Fires a physical haptic pulse (@kit.SensorServiceKit vibrator)
 // 4. Speaks the Self-Heal voice briefing aloud (@kit.CoreSpeechKit textToSpeech)
-// 5. Offers 1-tap native dialer launch to SIXT station/support (@kit.TelephonyKit call.makeCall)
 export class HealAlertService {
   private static ttsEngine: textToSpeech.TextToSpeechEngine | null = null;
   private static ttsReady: boolean = false;
@@ -43,9 +38,7 @@ export class HealAlertService {
   // Full native HarmonyOS response when POST /v1/heal returns an updated TripState.
   static async onTripHealed(
     trip: TripState,
-    ctx?: common.Context,
-    autoLaunchDialer: boolean = false,
-    stationPhone: string = DEFAULT_SIXT_SUPPORT_PHONE
+    ctx?: common.Context
   ): Promise<HealAlertReport> {
     const title: string = trip.live_view.alert_banner.length > 0
       ? trip.live_view.alert_banner
@@ -60,9 +53,7 @@ export class HealAlertService {
       body,
       speechText,
       trip.calendar_writeback,
-      ctx,
-      autoLaunchDialer,
-      stationPhone
+      ctx
     );
 
     const resolvedCtx: common.Context | null = PermissionService.resolveContext(ctx);
@@ -91,9 +82,7 @@ export class HealAlertService {
     body: string,
     speechText: string,
     calendarEvent: CalendarEventInput | null,
-    ctx?: common.Context,
-    autoLaunchDialer: boolean = false,
-    stationPhone: string = DEFAULT_SIXT_SUPPORT_PHONE
+    ctx?: common.Context
   ): Promise<HealAlertReport> {
     const report: HealAlertReport = new HealAlertReport();
     report.summary = `${title} — ${body}`;
@@ -112,14 +101,8 @@ export class HealAlertService {
     // 4. Native HarmonyOS TTS voice briefing via @kit.CoreSpeechKit.
     report.spoken = await HealAlertService.speakHealBriefing(speechText);
 
-    // 5. Check native Telephony voice capability and optionally open SIXT dialer.
-    report.dialerSupported = HealAlertService.isVoiceCallSupported();
-    if (autoLaunchDialer && report.dialerSupported) {
-      report.dialerLaunched = await HealAlertService.callSixtStation(stationPhone);
-    }
-
     p2Info(TAG, `dispatchHealAlert done: cal=${report.calendarUpdated} notif=${report.notificationSent} ` +
-      `vibe=${report.vibrated} tts=${report.spoken} dialer=${report.dialerLaunched}`);
+      `vibe=${report.vibrated} tts=${report.spoken}`);
     return report;
   }
 
@@ -306,37 +289,5 @@ export class HealAlertService {
     }
     HealAlertService.ttsEngine = null;
     HealAlertService.ttsReady = false;
-  }
-
-  // Checks if the HarmonyOS device has cellular voice capability (@kit.TelephonyKit).
-  static isVoiceCallSupported(): boolean {
-    try {
-      return call.hasVoiceCapability();
-    } catch (err) {
-      const bizErr: BusinessError = err as BusinessError;
-      p2Warn(TAG, `hasVoiceCapability failed: code=${bizErr.code} msg=${bizErr.message}`);
-      return false;
-    }
-  }
-
-  // Launches the native HarmonyOS dialer pre-filled with the SIXT station / support number.
-  // Uses @kit.TelephonyKit call.makeCall() (no special runtime permissions required).
-  static async callSixtStation(phoneNumber: string = DEFAULT_SIXT_SUPPORT_PHONE): Promise<boolean> {
-    const cleanPhone: string = phoneNumber.trim().length > 0
-      ? phoneNumber.trim()
-      : DEFAULT_SIXT_SUPPORT_PHONE;
-    try {
-      if (!call.hasVoiceCapability()) {
-        p2Warn(TAG, `callSixtStation skipped: device has no voice capability (target=${cleanPhone})`);
-        return false;
-      }
-      await call.makeCall(cleanPhone);
-      p2Info(TAG, `REAL TelephonyKit dialer launched for ${cleanPhone}`);
-      return true;
-    } catch (err) {
-      const bizErr: BusinessError = err as BusinessError;
-      p2Error(TAG, `call.makeCall failed: code=${bizErr.code} msg=${bizErr.message}`);
-      return false;
-    }
   }
 }

@@ -45,7 +45,7 @@ flowchart TD
 
         subgraph Watchdog["Proactive Trip Watchdog & Self-Heal"]
             WATCH["TripWatchService + TripWatchWorkAbility — @kit.BackgroundTasksKit WorkScheduler + Open-Meteo"]
-            ALERT["HealAlertService — NotificationKit · SensorServiceKit · CoreSpeechKit · TelephonyKit"]
+            ALERT["HealAlertService — NotificationKit · SensorServiceKit · CoreSpeechKit"]
             WATCH --> ALERT
             ALERT --> CAL
         end
@@ -79,7 +79,7 @@ flowchart TD
 | **On-Device Context** | `entry/src/main/ets/services/CalendarService.ets`, `MediaVisionService.ets`, `LocationService.ets`, `ShareService.ets`, `AgentMemoryService.ets`, `PrivacyFirewall.ets`, `PermissionService.ets` | Native kit readers, local OCR, GPS + MUC airport geofence, Knock-to-Share, local PII redaction (0 photos uploaded) |
 | **On-Device AI** | `entry/src/main/ets/services/LocalNeedsService.ets`, `TripPlanner.ets`, `DemoDataService.ets`, `DemoFixtures.ets` | `DataAugmentationKit` `localChatModel` + transparent EN/DE keyword rules, cross-process cached needs, fictional demo data seeding |
 | **Voice Co-Pilot** | `entry/src/main/ets/services/VoiceCoPilotService.ets` | On-device `@kit.CoreSpeechKit` `speechRecognizer` (ASR) + `textToSpeech` (TTS) with graceful emulator fallback |
-| **Proactive Self-Heal** | `entry/src/main/ets/services/TripWatchService.ets`, `HealAlertService.ets`, `workscheduler/TripWatchWorkAbility.ets` | `@kit.BackgroundTasksKit` WorkScheduler (20 min OS cycle) + foreground poll, live Open-Meteo weather, Calendar flight-shift watch, Notification/Haptics/TTS/Dialer alert suite |
+| **Proactive Self-Heal** | `entry/src/main/ets/services/TripWatchService.ets`, `HealAlertService.ets`, `workscheduler/TripWatchWorkAbility.ets` | `@kit.BackgroundTasksKit` WorkScheduler (20 min OS cycle) + foreground poll, live Open-Meteo weather, Calendar flight-shift watch, Notification/Haptics/TTS alert suite |
 | **OS Surfaces** | `entry/src/main/ets/widgets/SixthSenseFormAbility.ets`, `WidgetController.ets`, `WidgetUpdater.ets`, `SearchRequestProvider.ets`, `LiveViewService.ets`, `pages/*`, `liveform/*` | 5 FormKit home-screen widgets (One Tap 2×2, Trip 2×4, Status 2×2, Dashboard 4×4, API 20 Interactive Key 2×2) and LiveViewKit status-bar capsule / lock-screen progress card |
 | **Tests** | `entry/src/test/LocalUnit.test.ets`, `entry/src/ohosTest/ets/test/Ability.test.ets` | Host-side Hypium pure-logic unit tests (`LocalUnit`) and on-device instrumented test target (`ohosTest`) |
 
@@ -95,7 +95,7 @@ flowchart TD
 | **Share receiver & Knock-to-Share** | **Real (with button fallback)** | `@kit.ShareKit` (`systemShare` incoming Wants + `harmonyShare` Knock-to-Share registration). Because emulators lack NFC/NearLink hardware, the Cockpit also exposes a one-tap **Add Co-Driver (`AD`)** button executing the same `POST /v1/copilot` call. |
 | **On-device AI needs extraction** | **Real + Rule Fallback** | `@kit.DataAugmentationKit` `localChatModel` checked via `canIUse('SystemCapability.DataAugmentation.LocalChatModel')`. Transparent EN/DE keyword rules run automatically on unsupported devices/emulators; UI labels **On-device AI** vs. **Rule-based**. |
 | **Voice Co-Pilot (ASR + TTS)** | **Real + Text/Chip Fallback** | `@kit.CoreSpeechKit` `speechRecognizer` (`ohos.permission.MICROPHONE`) + `textToSpeech`. Gracefully degrades on emulators without speech engines; Quick-Action chips and text input remain available at all times. |
-| **Proactive Watchdog & Self-Heal Alerts** | **Real (mixed triggers)** | Real `@kit.BackgroundTasksKit` `WorkScheduler` (20 min cycle), real keyless Open-Meteo live weather HTTP check, real `@kit.CalendarKit` flight-shift watch, and real `@kit.NotificationKit`, `@kit.SensorServiceKit` vibration, `@kit.CoreSpeechKit` TTS, and `@kit.TelephonyKit` dialer. Optional runtime Aviationstack flight key; manual **Simulate Flight Delay / Weather Alert** buttons are clearly labeled for stage demos. |
+| **Proactive Watchdog & Self-Heal Alerts** | **Real (mixed triggers)** | Real `@kit.BackgroundTasksKit` `WorkScheduler` (20 min cycle), real keyless Open-Meteo live weather HTTP check, real `@kit.CalendarKit` flight-shift watch, and real `@kit.NotificationKit`, `@kit.SensorServiceKit` vibration, and `@kit.CoreSpeechKit` TTS. Optional runtime Aviationstack flight key; manual **Simulate Flight Delay / Weather Alert** buttons are clearly labeled for stage demos. |
 | **Home-Screen Widgets (5 variants) & LiveForm** | **Real (with 801 fallback)** | `@kit.FormKit` (`SixthSenseFormAbility`) serves One Tap 2×2, Trip 2×4, Status 2×2, Dashboard 4×4, and API 20 Interactive Key 2×2 (`SixthSenseLiveFormAbility`). Emulators returning error `801` fall back to an in-card animation. |
 | **Live View capsule & lock-screen card** | **Real (debug)** | `@kit.LiveViewKit` tracks Searching → Staged → Confirmed → On the road → Self-Healed → Ride over using event `PICK_UP`. Works locally in development; production distribution requires AGC approval (mainland China). |
 | **Distributed App Continuation** | **Real** | `UIAbility.onContinue` (`continuable: true`) serializes `ContinuationPacket` (`session_id`, `active_screen`, `reservation_id`) and hydrates via `GET /v1/trip/{session_id}` on the receiving device. Requires two signed HarmonyOS devices to exercise end-to-end. |

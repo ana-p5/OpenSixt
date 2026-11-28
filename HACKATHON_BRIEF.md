@@ -8,11 +8,11 @@
 1. Senses trip needs on-device from Calendar, photo OCR, GPS/geofence, shared links, and AI agent memories while stripping PII locally and uploading zero raw photos.
 2. Stages a tailored SIXT car via one tap (in-app or directly from the **SIXT One Tap** home-screen widget) with transparent provenance and a 1-tap **Dream Upgrade** swap.
 3. Lets the traveler refine the booking via **Voice Co-Pilot** (or quick chips/text), explicitly confirm (Step 10) with automatic HarmonyOS Calendar writeback, and follow the trip across 5 FormKit widgets + Lock-Screen Live View.
-4. Proactively monitors the confirmed trip via a native **WorkScheduler** watchdog (live Open-Meteo weather + Calendar flight-shift detection) and runs **Self-Heal** with native notification, haptics, TTS briefing, dialer handoff, and in-place Calendar/widget/Live View updates.
+4. Proactively monitors the confirmed trip via a native **WorkScheduler** watchdog (live Open-Meteo weather + Calendar flight-shift detection) and runs **Self-Heal** with native notification, haptics, TTS briefing, and in-place Calendar/widget/Live View updates.
 
 **Lead challenge theme:** **Intelligence** (reinforced by **Unification** across home-screen widgets, Lock-Screen Live View, Knock-to-Share, and distributed continuation).
 
-**Distinctive platform capability:** Deep native HarmonyOS NEXT (API 23 / 20+) integration combining `@kit.DataAugmentationKit` (`localChatModel`), `@kit.CoreVisionKit` (on-device OCR), `@kit.CoreSpeechKit` (ASR + TTS), `@kit.CalendarKit` (read/write/in-place update), `@kit.LocationKit` (GPS + MUC GNSS geofence), `@kit.ShareKit` (incoming Wants + Knock-to-Share), `@kit.BackgroundTasksKit` (`WorkScheduler`), `@kit.NotificationKit`, `@kit.SensorServiceKit`, `@kit.TelephonyKit`, `@kit.FormKit` (5 widgets including API 20 `LiveFormExtensionAbility`), `@kit.LiveViewKit`, and distributed `UIAbility.onContinue`.
+**Distinctive platform capability:** Deep native HarmonyOS NEXT (API 23 / 20+) integration combining `@kit.DataAugmentationKit` (`localChatModel`), `@kit.CoreVisionKit` (on-device OCR), `@kit.CoreSpeechKit` (ASR + TTS), `@kit.CalendarKit` (read/write/in-place update), `@kit.LocationKit` (GPS + MUC GNSS geofence), `@kit.ShareKit` (incoming Wants + Knock-to-Share), `@kit.BackgroundTasksKit` (`WorkScheduler`), `@kit.NotificationKit`, `@kit.SensorServiceKit`, `@kit.FormKit` (5 widgets including API 20 `LiveFormExtensionAbility`), `@kit.LiveViewKit`, and distributed `UIAbility.onContinue`.
 
 ## Target
 
@@ -28,7 +28,7 @@
 3. **Review & Dream Upgrade:** App renders the staged SIXT vehicle, transparent provenance (`why_car`, `why_protection`, `why_mileage`), live world context (OSRM route + Open-Meteo weather), privacy proof (`0 photos sent · 0 PII leaked`), and a 1-tap **Dream Upgrade** swap (`POST /v1/copilot`).
 4. **Multimodal Co-Pilot customization:** User taps the Mic button (`CoreSpeechKit` ASR) or Quick-Action chips/pills to adjust add-ons (e.g., Ski rack), protection, or mileage; `trip.spoken_reply` is spoken via `CoreSpeechKit` TTS and pushed to all widgets + Live View.
 5. **Confirm & Cockpit:** User taps **Confirm & Lock In** (`POST /v1/confirm`, Step 10). The app writes the rental to HarmonyOS Calendar, pushes the confirmed state to all 5 FormKit widgets and the Live View capsule, registers Knock-to-Share (`ADD_CO_DRIVER`), activates the Cockpit (reservation ID, bay hint, Digital Key, scenic POI), and starts `TripWatchService` (`WorkScheduler` + foreground watchdog).
-6. **Proactive Self-Heal:** When the watchdog detects a flight delay or severe weather shift (or via the labeled demo trigger), `POST /v1/heal` re-stages/rebooks the trip and triggers `HealAlertService`: in-place Calendar update, high-priority notification, haptic pulse, TTS briefing, optional SIXT dialer launch, and blue alert banner across widgets + Live View.
+6. **Proactive Self-Heal:** When the watchdog detects a flight delay or severe weather shift (or via the labeled demo trigger), `POST /v1/heal` re-stages/rebooks the trip and triggers `HealAlertService`: in-place Calendar update, high-priority notification, haptic pulse, TTS briefing, and blue alert banner across widgets + Live View.
 7. **Distributed Handoff & Clean Teardown:** `EntryAbility.onContinue` hands the active session to another HarmonyOS device (`GET /v1/trip/{session_id}`). After testing, the user runs the **2-step cancel** (`POST /v1/cancel` preview → confirm) to keep SIXT Stage clean.
 
 ## Acceptance checks

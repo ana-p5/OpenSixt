@@ -223,7 +223,7 @@ struct SixtHomePage {
     TripWatchService.startWatching(
       watchCfg,
       (healReq: HealRequest, _report: WatchCheckReport) => {
-        TripWatchService.executeAutoHeal(healReq, this.ctx(), false).then((healed: TripState | null) => {
+        TripWatchService.executeAutoHeal(healReq, this.ctx()).then((healed: TripState | null) => {
           if (healed !== null) {
             this.applyTrip(healed, false, true);
           }
@@ -440,7 +440,7 @@ struct SixtHomePage {
     this.busyLabel = 'Rebooking…';
     try {
       const healed: TripState = await client.heal(this.activeTrip.session_id, trigger, detail);
-      await HealAlertService.onTripHealed(healed, this.ctx(), false);
+      await HealAlertService.onTripHealed(healed, this.ctx());
       await this.applyTrip(healed, true, true);
     } catch (err) {
       this.quietNote = `Heal failed: ${(err as Error).message}`;

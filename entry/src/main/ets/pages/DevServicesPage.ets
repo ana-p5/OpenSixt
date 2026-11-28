@@ -169,8 +169,7 @@ struct DevServicesPage {
                 req.detail,
                 `Heads up. ${req.detail}. Your BMW X3 M50 pickup has been shifted to 21:00 and your calendar is updated.`,
                 healedCal,
-                this.ctx(),
-                false
+                this.ctx()
               ).then((alertReport: HealAlertReport) => {
                 this.append(`[HealAlert] ${JSON.stringify(alertReport)}`);
               }).catch((err: Error) => {
@@ -202,8 +201,7 @@ struct DevServicesPage {
             'Pickup shifted to 21:00 · BMW X3 M50 + Ski Rack preserved',
             'Your Lufthansa flight L H 1 2 3 is delayed two hours. I shifted your BMW X3 M50 pickup to nine P M and updated your HarmonyOS calendar.',
             healedCal,
-            this.ctx(),
-            false
+            this.ctx()
           );
           return `SIMULATED heal=${JSON.stringify(req)} alert=${JSON.stringify(alertReport)}`;
         })
@@ -214,8 +212,7 @@ struct DevServicesPage {
             'Winter tires + AWD verified on your SIXT booking',
             'Snowfall just hit St. Anton at minus seven degrees. I verified all wheel drive and winter tires on your BMW X3 M50.',
             null,
-            this.ctx(),
-            false
+            this.ctx()
           );
           return `SIMULATED heal=${JSON.stringify(req)} alert=${JSON.stringify(alertReport)}`;
         })
@@ -230,11 +227,6 @@ struct DevServicesPage {
           return ok
             ? `REAL calendar synced (trackedEventId=${CalendarService.trackedRentalEventId()})`
             : 'syncHealedRental failed (check WRITE_CALENDAR)';
-        })
-        this.actionButton('Call SIXT', async (): Promise<string> => {
-          const supported: boolean = HealAlertService.isVoiceCallSupported();
-          const launched: boolean = await HealAlertService.callSixtStation();
-          return `voiceSupported=${supported} dialerLaunched=${launched}`;
         })
         this.actionButton('Clear log', async (): Promise<string> => {
           this.log = '';
