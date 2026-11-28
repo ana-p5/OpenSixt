@@ -1,6 +1,6 @@
 # SIXT Sixth Sense — HarmonyOS NEXT First API Contract (`v1`)
 
-> **Design Principle:** **HarmonyOS NEXT is the product.** The Python backend is a thin AI + live SIXT Stage MCP + Weather/Routing brain behind **6 strictly-typed endpoints**.  
+> **Design Principle:** **HarmonyOS NEXT is the product.** The Python backend is a thin AI + live SIXT Stage MCP + Weather/Routing brain behind **7 strictly-typed endpoints** (+ health).  
 > **ArkTS Safety:** Zero `any`, zero `unknown`, zero `Record<string, ...>`, zero duplicate keys. Every interface below can be pasted directly into `entry/src/main/ets/common/Types.ets` and passes strict DevEco Studio ArkTS compilation (API 12+).  
 > **Base URL:** `https://<tunnel-host>` (recommended) or `http://<LAN_IP>:8765` · **CORS:** `*`
 
@@ -78,6 +78,29 @@ export interface HealRequest {
 export interface CancelRequest {
   session_id: string;
   confirm: boolean;             // false = preview cost (Step 1), true = finalize cancel (Step 2)
+}
+
+export interface CarSearchRequest {
+  pickup_location: string;      // e.g. "Munich Airport" ("" defaults to "Munich Airport")
+  return_location: string;      // "" = same as pickup_location
+  pickup_date: string;          // "YYYY-MM-DD" ("" = default +5 days)
+  return_date: string;          // "YYYY-MM-DD" ("" = pickup_date + 3 days)
+  pickup_time: string;          // "HH:MM" ("" = "10:00")
+  return_time: string;          // "HH:MM" ("" = "18:00")
+  vehicle_type: number;         // 1 = car (0 defaults to 1), 2 = truck/van
+  transmission: string;         // "" | "automatic" | "manual"
+  electric_only: boolean;       // true = EVs only
+  has_navigation: boolean;      // true = built-in GPS only
+  min_passengers: number;       // 0 = no minimum
+  min_bags: number;             // 0 = no minimum
+  car_group_types: string[];    // [] = all, e.g. ["SUV", "MIDSIZE_SUV", "LUXURY_SUV", "CONVERTIBLE", "VAN"]
+  max_price: number;            // 0 = no cap (filters base_price <= max_price)
+  sort: string;                 // "" | "price_asc" | "price_desc"
+  driver_age: number;           // 0 = default 29 (otherwise 18..100)
+  language: string;             // "" = "en", or BCP-47 tag e.g. "de", "en"
+  page: number;                 // 1-indexed page (0 or 1 = page 1)
+  offer_matrix_id: string;      // "" on first search; pass previous offer_matrix_id to paginate (page > 1)
+  fast_mock: boolean;           // true = <50ms mock catalog for rapid UI dev
 }
 
 // ============================================================
@@ -223,6 +246,20 @@ export interface TripState {
   mcp_steps_completed: number;  // 9 when staged, 10 when confirmed
 }
 
+export interface CarSearchResponse {
+  mode: string;                 // "live_sixt_stage" | "fast_mock"
+  offer_matrix_id: string;      // Pass back with page > 1 to fetch additional pages
+  pickup_station: string;       // Resolved SIXT branch name e.g. "Munich Airport"
+  return_station: string;       // Resolved return branch name
+  pickup_at: string;            // "YYYY-MM-DD HH:MM"
+  return_at: string;            // "YYYY-MM-DD HH:MM"
+  total_offers: number;         // Total matching offers
+  page: number;                 // Current 1-indexed page
+  total_pages: number;          // Total available pages (0 if no offers)
+  has_more: boolean;            // true if another page is available
+  offers: VehicleOffer[];       // Strictly typed VehicleOffer list
+}
+
 export interface HealthResponse {
   ok: boolean;
   version: string;
@@ -237,7 +274,7 @@ export interface ApiError {
 
 ---
 
-## 2. The 6 Endpoints (+ Health)
+## 2. The 7 Endpoints (+ Health)
 
 | # | Method & Path | Request Body | Response Body | Used By |
 | :- | :--- | :--- | :--- | :--- |
@@ -248,10 +285,13 @@ export interface ApiError {
 | **4** | `POST /v1/heal` | `HealRequest` | `TripState` (new `reservation_id` + `live_view.alert_banner`) | Person 2 (Airport Geofence), Person 3 (LiveView update), Person 4 (Demo trigger) |
 | **5** | `POST /v1/cancel` | `CancelRequest` | `TripState` (`cancel_fee` when `confirm:false`, `status:"cancelled"` when `confirm:true`) | Person 4 (Clean test-booking teardown) |
 | **6** | `GET /v1/trip/{session_id}` | — | `TripState` | Person 3 (`FormKit` Widget refresh, `LiveViewKit`, `onContinue` handoff) |
+| **7** | `POST /v1/cars/search` *(alias: `GET /v1/cars?...`)* | `CarSearchRequest` *(or query params on `GET /v1/cars`)* | `CarSearchResponse` | Direct classical REST car browsing/filtering without MCP or staging a session |
+
+> **Query-Parameter Alias (`GET /v1/cars`):** Every field in `CarSearchRequest` can also be passed as a query parameter on `GET /v1/cars` (with `car_group_types` comma-separated, e.g. `car_group_types=SUV,LUXURY_SUV`). Omitted fields use sensible defaults (`pickup_location="Munich Airport"`, dates `+5d..+8d`, `10:00..18:00`, `vehicle_type=1`, `driver_age=29`, `page=1`). When no vehicles match the filters, the endpoint returns `200 OK` with `offers: []` and `total_offers: 0`.
 
 ### Error Codes
 * `400 Bad Request` — Missing/invalid field (`{ "error": "..." }`)
-* `404 Not Found` — Unknown `session_id`
+* `404 Not Found` — Unknown `session_id` or unknown pickup/return location
 * `409 Conflict` — Invalid state (e.g. configuring after cancel, confirming twice)
 * `502 Bad Gateway` — Upstream SIXT Stage MCP error
 
@@ -295,4 +335,33 @@ curl -s -X POST http://<LAN_IP>:8765/v1/sense \
     "demo_preset": "",
     "fast_mock": false
   }'
+
+# 5. Direct REST car search by filters (POST JSON or classical GET query params)
+curl -s -X POST http://<LAN_IP>:8765/v1/cars/search \
+  -H "Content-Type: application/json" \
+  -d '{
+    "pickup_location": "Munich Airport",
+    "return_location": "",
+    "pickup_date": "2026-12-04",
+    "return_date": "2026-12-07",
+    "pickup_time": "10:00",
+    "return_time": "18:00",
+    "vehicle_type": 1,
+    "transmission": "automatic",
+    "electric_only": false,
+    "has_navigation": false,
+    "min_passengers": 5,
+    "min_bags": 2,
+    "car_group_types": ["SUV", "MIDSIZE_SUV", "PREMIUM_SUV", "LUXURY_SUV"],
+    "max_price": 0,
+    "sort": "price_asc",
+    "driver_age": 29,
+    "language": "en",
+    "page": 1,
+    "offer_matrix_id": "",
+    "fast_mock": false
+  }'
+
+# Equivalent GET query-param call:
+curl -s "http://<LAN_IP>:8765/v1/cars?pickup_location=Munich+Airport&transmission=automatic&min_passengers=5&car_group_types=SUV,PREMIUM_SUV&sort=price_asc&fast_mock=false"
 ```

@@ -72,6 +72,29 @@ export interface CancelRequest {
   confirm: boolean;             // false = preview cost (Step 1), true = finalize cancel (Step 2)
 }
 
+export interface CarSearchRequest {
+  pickup_location: string;      // e.g. "Munich Airport" ("" defaults to "Munich Airport")
+  return_location: string;      // "" = same as pickup_location
+  pickup_date: string;          // "YYYY-MM-DD" ("" = default +5 days)
+  return_date: string;          // "YYYY-MM-DD" ("" = pickup_date + 3 days)
+  pickup_time: string;          // "HH:MM" ("" = "10:00")
+  return_time: string;          // "HH:MM" ("" = "18:00")
+  vehicle_type: number;         // 1 = car (0 defaults to 1), 2 = truck/van
+  transmission: string;         // "" | "automatic" | "manual"
+  electric_only: boolean;       // true = EVs only
+  has_navigation: boolean;      // true = built-in GPS only
+  min_passengers: number;       // 0 = no minimum
+  min_bags: number;             // 0 = no minimum
+  car_group_types: string[];    // [] = all, e.g. ["SUV", "MIDSIZE_SUV", "LUXURY_SUV", "CONVERTIBLE", "VAN"]
+  max_price: number;            // 0 = no cap (filters base_price <= max_price)
+  sort: string;                 // "" | "price_asc" | "price_desc"
+  driver_age: number;           // 0 = default 29 (otherwise 18..100)
+  language: string;             // "" = "en", or BCP-47 tag e.g. "de", "en"
+  page: number;                 // 1-indexed page (0 or 1 = page 1)
+  offer_matrix_id: string;      // "" on first search; pass previous offer_matrix_id to paginate (page > 1)
+  fast_mock: boolean;           // true = <50ms mock catalog for rapid UI dev
+}
+
 // ============================================================
 // OUTPUTS: Flat, Strict-ArkTS TripState + Native OS Payloads
 // ============================================================
@@ -213,6 +236,20 @@ export interface TripState {
   cancel_fee: string;           // Populated on confirm=false preview e.g. "0.00 EUR"
   last_heal_summary: string;    // "" or description of latest self-heal
   mcp_steps_completed: number;  // 9 when staged, 10 when confirmed
+}
+
+export interface CarSearchResponse {
+  mode: string;                 // "live_sixt_stage" | "fast_mock"
+  offer_matrix_id: string;      // Pass back with page > 1 to fetch additional pages
+  pickup_station: string;       // Resolved SIXT branch name e.g. "Munich Airport"
+  return_station: string;       // Resolved return branch name
+  pickup_at: string;            // "YYYY-MM-DD HH:MM"
+  return_at: string;            // "YYYY-MM-DD HH:MM"
+  total_offers: number;         // Total matching offers
+  page: number;                 // Current 1-indexed page
+  total_pages: number;          // Total available pages (0 if no offers)
+  has_more: boolean;            // true if another page is available
+  offers: VehicleOffer[];       // Strictly typed VehicleOffer list
 }
 
 export interface HealthResponse {

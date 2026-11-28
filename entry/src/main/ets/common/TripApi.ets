@@ -1,5 +1,5 @@
 import { http } from '@kit.NetworkKit';
-import { ApiError, CancelRequest, HealthResponse, ConfirmRequest, CopilotRequest, HealRequest, SenseRequest, TripState } from './Types';
+import { ApiError, CancelRequest, CarSearchRequest, CarSearchResponse, HealthResponse, ConfirmRequest, CopilotRequest, HealRequest, SenseRequest, TripState } from './Types';
 
 const TIMEOUT_MS = 30000;
 
@@ -83,6 +83,12 @@ export class TripApi {
       mileage_plan_number: ''
     };
     return this.call(http.RequestMethod.POST, '/v1/copilot', JSON.stringify(body));
+  }
+
+  // POST /v1/cars/search (direct REST car query by filters without MCP or staging)
+  async searchCars(body: CarSearchRequest): Promise<CarSearchResponse> {
+    const text = await this.raw(http.RequestMethod.POST, '/v1/cars/search', JSON.stringify(body));
+    return JSON.parse(text) as CarSearchResponse;
   }
 
   private async call(method: http.RequestMethod, path: string, body: string): Promise<TripState> {
