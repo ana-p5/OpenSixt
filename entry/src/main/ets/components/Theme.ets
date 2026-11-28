@@ -19,9 +19,62 @@ export const COLOR_TEXT_PRIMARY: string = '#FFFFFF';
 export const COLOR_TEXT_SECONDARY: string = '#C5CAD3';
 export const COLOR_MUTED: string = '#9AA0A6';
 
+// Prices like the SIXT app: currency symbol first, two decimals ("€228.21").
+const CURRENCY_SYMBOLS: Map<string, string> = new Map<string, string>([
+  ['EUR', '€'], ['USD', '$'], ['GBP', '£'], ['CHF', 'CHF '], ['JPY', '¥'], ['CNY', '¥']
+]);
+
+export function currencySymbol(code: string): string {
+  const upper: string = (code.length > 0 ? code : 'EUR').toUpperCase();
+  return CURRENCY_SYMBOLS.get(upper) ?? `${upper} `;
+}
+
+// SIXT style: amount first, symbol after for € / CHF ("57.05 €"), before for $ / £ / ¥.
 export function formatMoney(amount: number, currency: string): string {
-  const code: string = currency.length > 0 ? currency : 'EUR';
-  return `${amount.toFixed(2)} ${code}`;
+  const sym: string = currencySymbol(currency).trim();
+  const before: boolean = sym === '$' || sym === '£' || sym === '¥';
+  return before ? `${sym}${amount.toFixed(2)}` : `${amount.toFixed(2)} ${sym}`;
+}
+
+export class PriceValue {
+  amount: number = 0;
+  code: string = 'EUR';
+}
+
+// "228.21 EUR" -> { amount: 228.21, code: 'EUR' }; null if it isn't a price.
+export function parsePrice(raw: string): PriceValue | null {
+  const m: RegExpExecArray | null = new RegExp('^\\s*([0-9]+(?:[.,][0-9]+)?)\\s*([A-Za-z]{3})\\s*$').exec(raw ?? '');
+  if (m === null) {
+    return null;
+  }
+  const v: PriceValue = new PriceValue();
+  v.amount = Number.parseFloat(m[1].replace(',', '.'));
+  v.code = m[2].toUpperCase();
+  return v;
+}
+
+// Rental days between "2026-12-03 19:00" style timestamps (rounded up, at least 1).
+export function rentalDays(pickupAt: string, returnAt: string): number {
+  const re: RegExp = new RegExp('^(\\d{4})-(\\d{2})-(\\d{2})[ T](\\d{2}):(\\d{2})');
+  const a: RegExpExecArray | null = re.exec(pickupAt ?? '');
+  const b: RegExpExecArray | null = re.exec(returnAt ?? '');
+  if (a === null || b === null) {
+    return 1;
+  }
+  const t1: number = new Date(Number.parseInt(a[1]), Number.parseInt(a[2]) - 1, Number.parseInt(a[3]),
+    Number.parseInt(a[4]), Number.parseInt(a[5])).getTime();
+  const t2: number = new Date(Number.parseInt(b[1]), Number.parseInt(b[2]) - 1, Number.parseInt(b[3]),
+    Number.parseInt(b[4]), Number.parseInt(b[5])).getTime();
+  return Math.max(1, Math.ceil((t2 - t1) / 86400000 - 0.01));
+}
+
+// Backend price strings ("228.21 EUR") -> "€228.21"; anything unparseable is returned as is.
+export function formatPriceLabel(raw: string): string {
+  const m: RegExpExecArray | null = new RegExp('^\\s*([0-9]+(?:[.,][0-9]+)?)\\s*([A-Za-z]{3})\\s*$').exec(raw ?? '');
+  if (m === null) {
+    return raw ?? '';
+  }
+  return formatMoney(Number.parseFloat(m[1].replace(',', '.')), m[2]);
 }
 
 export function formatPriceDelta(dreamPrice: number, currentPrice: number, currency: string): string {
@@ -37,7 +90,7 @@ export function formatPriceDelta(dreamPrice: number, currentPrice: number, curre
     return 'Same base rate';
   }
   const sign: string = diff > 0 ? '+' : '-';
-  return `${sign}${Math.abs(diff).toFixed(2)} ${code}`;
+  return `${sign}${currencySymbol(code)}${Math.abs(diff).toFixed(2)}`;
 }
 
 export function formatDriveMinutes(minutes: number): string {
@@ -61,3 +114,28 @@ export const CONTROL_HEIGHT: number = 48;
 export const CTA_HEIGHT: number = 58;
 export const RADIUS_SHEET: number = 20;
 export const TOP_BAR_HEIGHT: number = 48;
+
+// "Studio" card gradient (SIXT offer cards): graphite top, copper top-right, blue-grey floor.
+export const STUDIO_STOPS_TOP: string = '#1C2127';
+export const STUDIO_STOPS_MID: string = '#3F474F';
+export const STUDIO_STOPS_FLOOR: string = '#8E9BA5';
+export const STUDIO_STOPS_BOTTOM: string = '#161A1F';
+export const STUDIO_COPPER: string = '#B3A77B70';
+export const STUDIO_COPPER_CLEAR: string = '#00A77B70';
+export const COLOR_CHIP: string = '#66000000';
+
+// Background: graphite-to-obsidian gradient instead of flat black (top color also paints the
+// status bar, bottom color the navigation bar, see EntryAbility).
+export const COLOR_BG_TOP: string = '#191C24';
+export const COLOR_BG_MID: string = '#0E1015';
+export const COLOR_BG_BOTTOM: string = '#08090C';
+// Soft SIXT-orange glow behind the car stage.
+export const COLOR_STAGE_GLOW: string = '#33FF5F00';
+
+// Type scale (fp), aligned to the HarmonyOS headline / body / caption steps.
+export const TYPE_DISPLAY: number = 30;   // car name
+export const TYPE_TITLE: number = 20;     // sheet titles
+export const TYPE_PRICE: number = 26;     // total price
+export const TYPE_BODY: number = 16;      // buttons, body
+export const TYPE_SUB: number = 14;       // secondary lines
+export const TYPE_CAPTION: number = 12;   // labels, notes
