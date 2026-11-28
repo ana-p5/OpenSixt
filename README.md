@@ -39,7 +39,7 @@ HarmonyOS app (API 20+, targets 6.1.0(23)) for the team's "SIXT Sixth Sense" tri
 - The Live View state is shared between the app and widget processes via preferences, so either can update it; it is synced after every widget update.
 - Live View has no car-rental scenario; it uses `PICK_UP`. Release use needs AGC approval (mainland China only); it works locally for development.
 - The interactive widget animation only runs on devices that support it (others return error 801 and keep the normal widget).
-- `pages/Index.ets` temporarily shows `SurfacesTestPanel` until Person 4's screens land: backend URL + `fast_mock` toggle, and buttons for sense → swap → confirm → heal → two-step cancel against the team backend, each pushing the result to all widgets and the Live View.
+- `pages/SixtHomePage.ets` is the start screen (SIXT one-tap trip planner with on-device needs extraction); `pages/Index.ets` (`SurfacesTestPanel`) is reachable via Settings → Widgets & Live View panel (backend URL + `fast_mock` toggle, and buttons for sense → swap → confirm → heal → two-step cancel against the team backend, each pushing the result to all widgets and the Live View).
 
 ## Open backend gaps (for Person 1)
 

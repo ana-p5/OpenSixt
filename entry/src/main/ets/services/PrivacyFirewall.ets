@@ -217,15 +217,9 @@ export class PrivacyFirewall {
       });
     }
 
+    // Privacy rule (team decision): photos never leave the device. They are only
+    // read on-device for text; that scrubbed OCR text goes out via ocr_texts.
     const sanitizedPhotos: PhotoInput[] = [];
-    for (const photo of rawPhotos) {
-      sanitizedPhotos.push({
-        filename: PrivacyFirewall.scrubPii(photo.filename),
-        image_b64: photo.image_b64,
-        ocr_text: PrivacyFirewall.scrubPii(photo.ocr_text),
-        captured_iso: photo.captured_iso
-      });
-    }
 
     const sanitizedOcrTexts: string[] = [];
     for (const line of rawOcrTexts) {
@@ -306,7 +300,7 @@ export class PrivacyFirewall {
     };
 
     p2Info(TAG, `assembled SenseRequest: scanned=${rawItemsScanned} clutter=${clutterDiscarded} ` +
-      `pii_leaked=0 events=${keptCalendar.length} photos=${sanitizedPhotos.length} ` +
+      `pii_leaked=0 events=${keptCalendar.length} photos_scanned_locally=${rawPhotos.length} photos_uploaded=0 ` +
       `ocr=${sanitizedOcrTexts.length} shared=${sanitizedShared.length} ` +
       `memories=${sanitizedAgentMemories.length} simulated=[${simulatedSources.join(',')}]`);
 
