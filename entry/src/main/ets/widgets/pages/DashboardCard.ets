@@ -22,6 +22,8 @@ struct DashboardCard {
   @LocalStorageProp('weatherLabel') weatherLabel: string = '';
   @LocalStorageProp('routeLabel') routeLabel: string = '';
   @LocalStorageProp('addonsLabel') addonsLabel: string = '';
+  @LocalStorageProp('aiReason') aiReason: string = '';
+  @LocalStorageProp('aiSignals') aiSignals: string = '';
   @LocalStorageProp('bayHint') bayHint: string = '';
   @LocalStorageProp('isMock') isMock: boolean = false;
   @LocalStorageProp('message') message: string = 'Loading trip…';
@@ -145,6 +147,14 @@ struct DashboardCard {
         .width('100%')
         .layoutWeight(1)
 
+        if (this.aiReason.length > 0) {
+          Text(`✦ Why this car: ${this.aiReason}`)
+            .fontSize(10)
+            .fontColor('#FFB07A')
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+        }
         Text(this.addonsLabel)
           .fontSize(10)
           .fontColor('#8A8F98')

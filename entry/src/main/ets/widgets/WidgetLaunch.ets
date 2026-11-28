@@ -1,8 +1,5 @@
 import { common, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { BackendConfig } from '../common/BackendConfig';
-import { TripApi } from '../common/TripApi';
-import { LiveViewData } from '../common/Types';
 import { LiveViewService } from './LiveViewService';
 import { TripSessionStore, WidgetController } from './WidgetController';
 
@@ -39,18 +36,15 @@ export class WidgetLaunch {
     }
   }
 
+  // Re-fetch the trip and redraw widgets; the shared sync also starts/updates the Live View,
+  // which works now because the app is in the foreground.
   private static async startLiveView(ctx: common.Context, sessionId: string): Promise<void> {
     try {
-      const config = BackendConfig.load(ctx);
-      let data: LiveViewData;
-      if (config.useMock || sessionId.length === 0 || sessionId === 'mock-session') {
-        data = WidgetController.mockLiveView();
-      } else {
+      if (sessionId.length > 0 && sessionId !== 'mock-session') {
         TripSessionStore.setSessionId(ctx, sessionId);
-        data = (await new TripApi(config.baseUrl).getTrip(sessionId)).live_view;
       }
-      const result = await LiveViewService.startOrUpdateLiveView(ctx, data);
-      hilog.info(DOMAIN, TAG, 'Live View on booking open: %{public}s', result.message);
+      await WidgetController.refreshAll(ctx);
+      hilog.info(DOMAIN, TAG, 'Live View on booking open: %{public}s', LiveViewService.isActive(ctx) ? 'on' : 'off');
     } catch (err) {
       hilog.error(DOMAIN, TAG, 'Live View on booking open failed: %{public}s', JSON.stringify(err));
     }
