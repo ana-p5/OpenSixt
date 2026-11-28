@@ -24,14 +24,14 @@ HarmonyOS app (API 20+, targets 6.1.0(23)) for the team's "SIXT Sixth Sense" tri
 
 | Surface | Kit | Files | Data |
 |---|---|---|---|
-| **SIXT One Tap** 2×2 widget | FormKit | `pages/OneTapCard.ets`, `SearchRequestProvider.ets` | whole trip from the home screen: Find my car → Searching (AI stages, `POST /v1/sense`) → Success! [Confirm] (`POST /v1/confirm`) → Booked [Start ride] → On the road [End ride] → Ride is over → Find my car. Start/End ride are simulated on the device (backend has no unlock/ride endpoint). Card tap opens the app (`screen=booking`, `session_id`) |
+| **SIXT One Tap** 2×2 widget | FormKit | `pages/OneTapCard.ets`, `pages/SixtHomePage.ets` | whole trip from the home screen: Find my car → opens the app, which runs the on-device trip planner (needs-only `POST /v1/sense`) and shows the suggestion → Success! [Confirm] (`POST /v1/confirm`) → Booked [Start ride] → On the road [End ride] → Ride is over → Find my car. Start/End ride are simulated on the device (backend has no unlock/ride endpoint). Card tap opens the app (`screen=booking`, `session_id`) |
 | **SIXT Trip** 2×4 widget | FormKit | `pages/WidgetCard.ets` | `widget_card` + Confirm / Swap |
 | **SIXT Status** 2×2 widget | FormKit | `pages/CompactCard.ets` | badge, car, pickup countdown / bay |
 | **SIXT Trip Dashboard** 4×4 widget | FormKit | `pages/DashboardCard.ets` | + `world` weather/route, add-ons, Open Co-Pilot |
 | **SIXT Key** interactive 2×2 widget | FormKit LiveForm (API 20) | `pages/KeyCard.ets`, `liveform/*` | tap or Confirm → car drives out of the card frame |
 | **Live View** capsule + lock-screen card | LiveViewKit | `LiveViewService.ets`, `WidgetController.syncLiveView` | follows the whole trip: Searching → staged/confirmed (`live_view`) → on the road (time left until `return_at`) → self-healed (`alert_banner`) → Ride over / Cancelled |
 
-- One Tap: the search runs in `SixthSenseFormAbility` (`WidgetController.startSearch`); the request comes from `SearchRequestProvider.build()` — Person 2 replaces its body with the PrivacyFirewall request. Opening the app from a widget or Live View sets AppStorage `widgetScreen`, `widgetSessionId`, `widgetLaunchSeq` (`WidgetLaunch.ets`) for the app UI to route on.
+- One Tap: "Find my car" / "Try again" / "Search again" open the app with `screen=plan`; `SixtHomePage` runs `TripPlanner.plan()` (same as the in-app button) and pushes the suggested car to all widgets with `WidgetUpdater.pushTripToWidget`. The older background search (`WidgetController.startSearch` + `SearchRequestProvider`) is no longer triggered by any widget. Opening the app from a widget or Live View sets AppStorage `widgetScreen`, `widgetSessionId`, `widgetLaunchSeq` (`WidgetLaunch.ets`) for the app UI to route on.
 - All widgets are served by `SixthSenseFormAbility` and refresh from `GET /v1/trip/{session_id}` (on add, every 30 min, after actions).
 - Actions: Confirm → `POST /v1/confirm`; Swap → `POST /v1/copilot` (`swap_offer_id`); taps open the app (`screen` param: `copilot` / `cockpit`).
 - The car image is downloaded and passed as a `memory://` form image (widgets cannot load network images); fallback is a bundled SIXT car SVG.

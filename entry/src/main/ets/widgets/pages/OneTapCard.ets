@@ -1,5 +1,6 @@
 // SIXT One Tap 2x2 widget, whole trip from the home screen:
-// Find my car -> Searching (POST /v1/sense) -> Success! [Confirm] (POST /v1/confirm)
+// Find my car -> opens the app, which runs the on-device trip planner (SixtHomePage) and
+// pushes the suggested car back here -> Success! [Confirm] (POST /v1/confirm)
 // -> Booked [Start ride] -> On the road [End ride] -> Ride is over -> Find my car.
 // Start/End ride are SIMULATED on the device (no backend endpoint yet). Tapping the card
 // body opens the booking screen in the app with the session_id.
@@ -43,8 +44,14 @@ struct OneTapCard {
     });
   }
 
+  // Opens the app on the planner screen, which reads the on-device context and suggests the car
+  // (a background widget tap cannot show permission dialogs or run the on-device AI flow).
   private search(): void {
-    postCardAction(this, { action: 'message', params: { cmd: 'search' } });
+    postCardAction(this, {
+      action: 'router',
+      abilityName: 'EntryAbility',
+      params: { from: 'widget', screen: 'plan' }
+    });
   }
 
   private send(cmd: string): void {

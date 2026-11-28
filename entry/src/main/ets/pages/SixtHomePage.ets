@@ -7,7 +7,10 @@ import { ContextResult } from '../services/ContextResult';
 import { DemoDataService } from '../services/DemoDataService';
 import { LocalNeedsService, NEEDS_SOURCE_LLM } from '../services/LocalNeedsService';
 import { MediaVisionService } from '../services/MediaVisionService';
+import { p2Error, p2Info } from '../services/P2Log';
 import { STEP_DONE, TripPlanner, TripPlanResult } from '../services/TripPlanner';
+import { KEY_WIDGET_SCREEN, KEY_WIDGET_SEQ, SCREEN_PLAN } from '../widgets/WidgetLaunch';
+import { WidgetUpdater } from '../widgets/WidgetUpdater';
 
 const OBSIDIAN: string = '#08090C';
 const CARD: string = '#14161B';
@@ -20,10 +23,16 @@ const STEP_LABELS: string[] = [
   'Asking SIXT for the best car'
 ];
 const MAX_PHOTOS: number = 5;
+const TAG: string = 'Home';
+// Last widget launch (KEY_WIDGET_SEQ) this page acted on, kept in AppStorage so a recreated
+// page does not plan again for the same tap.
+const KEY_HANDLED_SEQ: string = 'sixtHomeHandledWidgetSeq';
 
 @Entry
 @Component
 struct SixtHomePage {
+  // Mirrors KEY_WIDGET_SEQ: bumped by WidgetLaunch on every widget launch, also when the app is already open.
+  @StorageProp('widgetLaunchSeq') @Watch('onWidgetLaunch') widgetLaunchSeq: number = 0;
   @State running: boolean = false;
   @State step: number = -1;
   @State result: TripPlanResult | null = null;
@@ -41,6 +50,27 @@ struct SixtHomePage {
     this.fastMock = config.fastMock;
     this.llmAvailable = LocalNeedsService.llmSupported();
     this.photosRead = MediaVisionService.picked().length;
+    // Cold start from the One Tap widget: WidgetLaunch already ran in EntryAbility.onCreate.
+    this.onWidgetLaunch();
+  }
+
+  // One Tap widget "Find my car" opened the app: run the same plan as the button.
+  onWidgetLaunch(): void {
+    const seq: number = AppStorage.get<number>(KEY_WIDGET_SEQ) ?? 0;
+    if (seq <= (AppStorage.get<number>(KEY_HANDLED_SEQ) ?? 0)) {
+      return;
+    }
+    AppStorage.setOrCreate<number>(KEY_HANDLED_SEQ, seq);
+    if (AppStorage.get<string>(KEY_WIDGET_SCREEN) !== SCREEN_PLAN) {
+      return;
+    }
+    p2Info(TAG, `planning from widget launch #${seq}`);
+    const router = this.getUIContext().getRouter();
+    if (router.getState().name !== 'SixtHomePage') {
+      // Developer tools or the widget panel is open on top: come back to the planner.
+      router.back({ url: 'pages/SixtHomePage' });
+    }
+    this.plan();
   }
 
   private ctx(): common.UIAbilityContext {
@@ -64,6 +94,19 @@ struct SixtHomePage {
     } finally {
       this.step = STEP_DONE;
       this.running = false;
+    }
+    if (this.result !== null && this.result.trip !== null) {
+      await this.showOnWidgets(this.result.trip as TripState);
+    }
+  }
+
+  // The suggested car becomes the trip on the SIXT widgets (One Tap shows "Success!" + Confirm).
+  private async showOnWidgets(trip: TripState): Promise<void> {
+    try {
+      await WidgetUpdater.pushTripToWidget(this.ctx(), trip);
+      p2Info(TAG, `widgets updated with session ${trip.session_id}`);
+    } catch (err) {
+      p2Error(TAG, `widget update failed: ${(err as Error).message}`);
     }
   }
 

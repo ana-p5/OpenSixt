@@ -7,12 +7,14 @@ const DOMAIN = 0x0002;
 const TAG = 'WidgetLaunch';
 
 // AppStorage keys the app UI (Person 4) can read with @StorageProp / AppStorage.get:
-//   'widgetScreen'    -> 'booking' | 'copilot' | 'cockpit' | '' (screen the widget asked for)
+//   'widgetScreen'    -> 'plan' | 'booking' | 'copilot' | 'cockpit' | '' (screen the widget asked for)
 //   'widgetSessionId' -> session_id of the trip the widget showed ('' if none)
 //   'widgetLaunchSeq' -> increments on every widget/Live View launch, so pages can react
 export const KEY_WIDGET_SCREEN = 'widgetScreen';
 export const KEY_WIDGET_SESSION = 'widgetSessionId';
 export const KEY_WIDGET_SEQ = 'widgetLaunchSeq';
+// One Tap "Find my car": run the trip planner in the app (SixtHomePage).
+export const SCREEN_PLAN = 'plan';
 
 // Call from EntryAbility.onCreate and onNewWant.
 export class WidgetLaunch {
