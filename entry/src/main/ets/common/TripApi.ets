@@ -71,6 +71,11 @@ export class TripApi {
     return this.call(http.RequestMethod.POST, '/v1/cancel', JSON.stringify(body));
   }
 
+  // POST /v1/copilot (voice/text command, swap, add/remove addon, protection, or mileage)
+  copilot(body: CopilotRequest): Promise<TripState> {
+    return this.call(http.RequestMethod.POST, '/v1/copilot', JSON.stringify(body));
+  }
+
   // POST /v1/copilot with swap_offer_id (widget "Swap" action)
   swap(sessionId: string, offerId: string): Promise<TripState> {
     const body: CopilotRequest = {
@@ -82,7 +87,7 @@ export class TripApi {
       protection_id: '',
       mileage_plan_number: ''
     };
-    return this.call(http.RequestMethod.POST, '/v1/copilot', JSON.stringify(body));
+    return this.copilot(body);
   }
 
   // POST /v1/cars/search (direct REST car query by filters without MCP or staging)

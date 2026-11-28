@@ -29,10 +29,6 @@
       "value": "Use voice commands with the SIXT Co-Pilot."
     },
     {
-      "name": "reason_camera",
-      "value": "Capture boarding passes or travel notes for on-device scanning."
-    },
-    {
       "name": "widget_display_name",
       "value": "SIXT Trip"
     },
