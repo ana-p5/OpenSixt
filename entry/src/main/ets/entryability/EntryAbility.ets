@@ -1,6 +1,7 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
+import { rpc } from '@kit.IPCKit';
 import { ContinuationService } from '../services/ContinuationService';
 import { HealAlertService } from '../services/HealAlertService';
 import { PermissionService } from '../services/PermissionService';
@@ -8,10 +9,22 @@ import { ShareService } from '../services/ShareService';
 import { TripWatchService } from '../services/TripWatchService';
 import { VoiceCoPilotService } from '../services/VoiceCoPilotService';
 import { WidgetLaunch } from '../widgets/WidgetLaunch';
+import { METHOD_PLAN_TRIP, WidgetPlanRunner } from '../widgets/WidgetPlanRunner';
 
 const DOMAIN = 0x0000;
 // App background (matches SixtHomePage OBSIDIAN) so the system bar areas aren't white.
 const APP_BACKGROUND = '#08090C';
+
+// Reply to the One Tap widget's 'call' event (the widget does not read it).
+class CallAck implements rpc.Parcelable {
+  marshalling(_dataOut: rpc.MessageSequence): boolean {
+    return true;
+  }
+
+  unmarshalling(_dataIn: rpc.MessageSequence): boolean {
+    return true;
+  }
+}
 
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
@@ -27,6 +40,24 @@ export default class EntryAbility extends UIAbility {
     WidgetLaunch.handle(this.context, want);
     // Distributed App Continuation handoff (Phone -> Tablet / HiCar).
     ContinuationService.handleIncomingWant(this.context, want, launchParam);
+    this.listenForWidgetPlan();
+  }
+
+  // One Tap widget "Find my car" sends a 'call' event: the system starts this ability in the
+  // background (no window) or reuses the running one, and the same trip planner as the in-app
+  // button runs here (WidgetPlanRunner).
+  private listenForWidgetPlan(): void {
+    try {
+      this.callee.on(METHOD_PLAN_TRIP, (_data: rpc.MessageSequence): rpc.Parcelable => {
+        hilog.info(DOMAIN, 'testTag', 'One Tap widget asked for a trip plan');
+        WidgetPlanRunner.run(this.context).catch((err: Error) => {
+          hilog.error(DOMAIN, 'testTag', 'Widget trip plan failed: %{public}s', err.message);
+        });
+        return new CallAck();
+      });
+    } catch (err) {
+      hilog.error(DOMAIN, 'testTag', 'Failed to listen for widget calls: %{public}s', JSON.stringify(err));
+    }
   }
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
@@ -44,6 +75,11 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    try {
+      this.callee.off(METHOD_PLAN_TRIP);
+    } catch (err) {
+      hilog.warn(DOMAIN, 'testTag', 'Failed to stop listening for widget calls: %{public}s', JSON.stringify(err));
+    }
     ShareService.unregisterKnockShare();
     TripWatchService.stopForegroundTimer();
     HealAlertService.shutdown();

@@ -7,7 +7,6 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BackendConfig } from '../common/BackendConfig';
 import { TripApi } from '../common/TripApi';
-import { SearchRequestProvider } from './SearchRequestProvider';
 import { ConfigOption, LiveViewData, TripState } from '../common/Types';
 import { CalendarService } from '../services/CalendarService';
 import { PermissionService } from '../services/PermissionService';
@@ -37,26 +36,14 @@ export const SEARCH_FOUND = 'found';
 export const SEARCH_ERROR = 'error';
 // The found trip is over (return time passed, booking cancelled, or demo "End ride").
 export const SEARCH_ENDED = 'ended';
-// A search still "running" after this long was interrupted (e.g. process killed).
-const SEARCH_TIMEOUT_MS = 90000;
-
-// Agent stages shown on the One Tap widget while POST /v1/sense runs.
-// ANIMATION ONLY: the backend answers in one request and reports no live progress, so these
-// rotate on a timer. The real AI evidence (sources used, reasoning) is shown after the result.
-const AGENT_STAGES: string[] = [
-  'Reading your AI memory…',
-  'Checking your calendar…',
-  'Weather and route…',
-  'Comparing SIXT offers…',
-  'Picking your car…'
-];
-const AGENT_STAGE_MS = 1600;
+// A search still "running" after this long was interrupted (e.g. process killed). The full trip
+// planner (photo search, on-device LLM up to 45 s, backend) can take well over a minute.
+const SEARCH_TIMEOUT_MS = 180000;
 
 export const ACTION_CONFIRM = 'confirm';
 export const ACTION_SWAP = 'swap';
 export const ACTION_REFRESH = 'refresh';
 export const ACTION_ANIMATE = 'animate';
-export const ACTION_SEARCH = 'search';
 export const ACTION_RESET = 'reset';
 export const ACTION_START_RIDE = 'startride';
 export const ACTION_END_RIDE = 'endride';
@@ -297,10 +284,6 @@ export class WidgetController {
       await WidgetController.resetSearch(ctx);
       return;
     }
-    if (action === ACTION_SEARCH) {
-      await WidgetController.startSearch(ctx);
-      return;
-    }
     if (action === ACTION_ANIMATE) {
       await WidgetController.requestOverflow(formId);
       return;
@@ -364,56 +347,47 @@ export class WidgetController {
     }
   }
 
-  // One Tap: POST /v1/sense from the widget, showing searching -> found / error on every widget.
-  static async startSearch(ctx: common.Context): Promise<void> {
+  // One Tap "Find my car" runs TripPlanner in the app process (WidgetPlanRunner, started in the
+  // background by the widget's 'call' event). These report its progress on every widget:
+  // searching (with the planner's current step) -> found / error.
+
+  // Marks the search as running and shows the first step. false = a search is already running.
+  static async beginSearch(ctx: common.Context, stage: string): Promise<boolean> {
     if (WidgetController.searchState(ctx) === SEARCH_RUNNING) {
-      return;
+      return false;
     }
     TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_RUNNING);
     TripSessionStore.write(ctx, KEY_DEMO_RIDE_ENDED, false);
     TripSessionStore.write(ctx, KEY_DEMO_RIDE_STARTED, false);
     TripSessionStore.write(ctx, KEY_SEARCH_STARTED, Date.now());
     TripSessionStore.write(ctx, KEY_SEARCH_ERROR, '');
+    await WidgetController.showSearchStage(ctx, stage);
+    return true;
+  }
+
+  // Shows the planner's current step under "Searching…".
+  static async showSearchStage(ctx: common.Context, stage: string): Promise<void> {
     const searching = WidgetController.cachedView(ctx);
     searching.message = '';
-    searching.agentStage = AGENT_STAGES[0];
+    searching.agentStage = stage;
     await WidgetController.pushAll(ctx, searching, false);
-    let stage = 0;
-    const ticker = setInterval(() => {
-      stage = Math.min(stage + 1, AGENT_STAGES.length - 1);
-      searching.agentStage = AGENT_STAGES[stage];
-      WidgetController.pushAll(ctx, searching, false);
-    }, AGENT_STAGE_MS);
+  }
 
-    const config = BackendConfig.load(ctx);
-    const started = Date.now();
-    try {
-      let view: WidgetView;
-      if (config.useMock) {
-        // MOCK: no backend configured; pretend the agent searched for a moment.
-        await new Promise<void>((resolve: () => void) => setTimeout(resolve, 2500));
-        TripSessionStore.write(ctx, KEY_MOCK_STATUS, 'staged');
-        TripSessionStore.write(ctx, KEY_MOCK_SWAPPED, false);
-        view = WidgetController.mockView(ctx);
-      } else {
-        const request = await SearchRequestProvider.build(ctx, config.fastMock);
-        const trip = await new TripApi(config.baseUrl).sense(request);
-        TripSessionStore.setSessionId(ctx, trip.session_id);
-        view = WidgetController.fromTrip(trip);
-      }
-      clearInterval(ticker);
-      TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_FOUND);
-      hilog.info(DOMAIN, TAG, 'One Tap search found %{public}s in %{public}d ms', view.carTitle, Date.now() - started);
-      await WidgetController.pushAll(ctx, view);
-    } catch (err) {
-      clearInterval(ticker);
-      const text = WidgetController.errorText(err as Error);
-      hilog.error(DOMAIN, TAG, 'One Tap search failed after %{public}d ms: %{public}s', Date.now() - started, text);
-      TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_ERROR);
-      TripSessionStore.write(ctx, KEY_SEARCH_ERROR, text);
-      const failed = WidgetController.cachedView(ctx);
-      await WidgetController.pushAll(ctx, failed, false);
+  // The planner found a car. TripPlanner already pushed it (pushTrip); that only marks a NEW
+  // session as found, so a reused session_id is marked and pushed here.
+  static async finishSearch(ctx: common.Context, trip: TripState): Promise<void> {
+    if (TripSessionStore.getString(ctx, KEY_SEARCH_STATE, SEARCH_IDLE) !== SEARCH_RUNNING) {
+      return;
     }
+    TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_FOUND);
+    await WidgetController.pushTrip(ctx, trip);
+  }
+
+  // The planner failed or found no car: One Tap shows the error with "Try again".
+  static async failSearch(ctx: common.Context, text: string): Promise<void> {
+    TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_ERROR);
+    TripSessionStore.write(ctx, KEY_SEARCH_ERROR, text);
+    await WidgetController.pushAll(ctx, WidgetController.cachedView(ctx), false);
   }
 
   // Demo helper: put One Tap back to "Find my car" (does not touch the backend trip).

@@ -21,6 +21,9 @@
         "name": "ohos.permission.VIBRATE"
       },
       {
+        "name": "ohos.permission.KEEP_BACKGROUND_RUNNING"
+      },
+      {
         "name": "ohos.permission.READ_CALENDAR",
         "reason": "$string:reason_read_calendar",
         "usedScene": {
