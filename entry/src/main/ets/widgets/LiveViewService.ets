@@ -220,6 +220,7 @@ export class LiveViewService {
 
   private static write(ctx: common.Context, key: string, value: preferences.ValueType): void {
     try {
+      preferences.removePreferencesFromCacheSync(ctx, { name: PREFS_NAME });
       const p = preferences.getPreferencesSync(ctx, { name: PREFS_NAME });
       p.putSync(key, value);
       p.flushSync();
@@ -230,6 +231,7 @@ export class LiveViewService {
 
   private static remember(ctx: common.Context, active: boolean, lastJson: string): void {
     try {
+      preferences.removePreferencesFromCacheSync(ctx, { name: PREFS_NAME });
       const p = preferences.getPreferencesSync(ctx, { name: PREFS_NAME });
       p.putSync(KEY_ACTIVE, active);
       p.putSync(KEY_LAST_DATA, lastJson);

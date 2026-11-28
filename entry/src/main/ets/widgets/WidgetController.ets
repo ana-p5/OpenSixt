@@ -159,6 +159,8 @@ export class TripSessionStore {
 
   static write(ctx: common.Context, key: string, value: preferences.ValueType): void {
     try {
+      // Reload before flushing so this process never overwrites keys written by the other process.
+      preferences.removePreferencesFromCacheSync(ctx, { name: PREFS_NAME });
       const p = preferences.getPreferencesSync(ctx, { name: PREFS_NAME });
       p.putSync(key, value);
       p.flushSync();
@@ -197,14 +199,21 @@ export class TripSessionStore {
     return TripSessionStore.getIds(ctx, KEY_LIVE_FORM_IDS);
   }
 
-  static addFormId(ctx: common.Context, formId: string, formName: string): void {
-    const ids = TripSessionStore.getFormIds(ctx).filter((id: string) => id !== formId);
-    ids.push(formId);
-    TripSessionStore.write(ctx, KEY_FORM_IDS, ids);
+  static addFormId(ctx: common.Context, formId: string, formName: string = ''): void {
+    if (formId.length === 0) {
+      return;
+    }
+    const ids = TripSessionStore.getFormIds(ctx);
+    if (!ids.includes(formId)) {
+      ids.push(formId);
+      TripSessionStore.write(ctx, KEY_FORM_IDS, ids);
+    }
     if (formName === FORM_INTERACTIVE) {
-      const live = TripSessionStore.getLiveFormIds(ctx).filter((id: string) => id !== formId);
-      live.push(formId);
-      TripSessionStore.write(ctx, KEY_LIVE_FORM_IDS, live);
+      const live = TripSessionStore.getLiveFormIds(ctx);
+      if (!live.includes(formId)) {
+        live.push(formId);
+        TripSessionStore.write(ctx, KEY_LIVE_FORM_IDS, live);
+      }
     }
   }
 
@@ -519,9 +528,64 @@ export class WidgetController {
 
   // Play the API 20 interactive-widget animation on every "SIXT Key" widget.
   static async animateLiveForms(ctx: common.Context): Promise<void> {
-    for (const formId of TripSessionStore.getLiveFormIds(ctx)) {
+    const liveIds = await WidgetController.resolveLiveFormIds(ctx);
+    for (const formId of liveIds) {
       await WidgetController.requestOverflow(formId);
     }
+  }
+
+  // Merge FormKit's authoritative list of pinned widgets with stored IDs so widgets still update
+  // even if preferences were cleared or an app upgrade skipped onAddForm.
+  private static async resolveFormIds(ctx: common.Context): Promise<string[]> {
+    const merged: string[] = [];
+    const seen: Set<string> = new Set<string>();
+    const addUnique = (id: string): void => {
+      if (id.length > 0 && !seen.has(id)) {
+        seen.add(id);
+        merged.push(id);
+      }
+    };
+    try {
+      const infos: formInfo.RunningFormInfo[] = await formProvider.getPublishedRunningFormInfos();
+      for (const info of infos) {
+        addUnique(info.formId);
+        TripSessionStore.addFormId(ctx, info.formId, info.formName);
+      }
+    } catch (e) {
+      const err = e as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'getPublishedRunningFormInfos fallback: %{public}d %{public}s', err.code, err.message);
+    }
+    for (const id of TripSessionStore.getFormIds(ctx)) {
+      addUnique(id);
+    }
+    return merged;
+  }
+
+  private static async resolveLiveFormIds(ctx: common.Context): Promise<string[]> {
+    const merged: string[] = [];
+    const seen: Set<string> = new Set<string>();
+    const addUnique = (id: string): void => {
+      if (id.length > 0 && !seen.has(id)) {
+        seen.add(id);
+        merged.push(id);
+      }
+    };
+    try {
+      const infos: formInfo.RunningFormInfo[] = await formProvider.getPublishedRunningFormInfos();
+      for (const info of infos) {
+        if (info.formName === FORM_INTERACTIVE) {
+          addUnique(info.formId);
+          TripSessionStore.addFormId(ctx, info.formId, info.formName);
+        }
+      }
+    } catch (e) {
+      const err = e as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'getPublishedRunningFormInfos (live) fallback: %{public}d %{public}s', err.code, err.message);
+    }
+    for (const id of TripSessionStore.getLiveFormIds(ctx)) {
+      addUnique(id);
+    }
+    return merged;
   }
 
   // Ask the system to render the widget's LiveFormExtensionAbility page beyond the card frame.
@@ -702,16 +766,18 @@ export class WidgetController {
     if (view.agentStage.length > 0 && WidgetController.searchState(ctx) !== SEARCH_RUNNING) {
       return;
     }
+    const formIds = await WidgetController.resolveFormIds(ctx);
     const imageUrl = view.imgName;
-    for (const formId of TripSessionStore.getFormIds(ctx)) {
+    for (const formId of formIds) {
       view.imgName = imageUrl;
       await WidgetController.push(ctx, formId, view, remember);
     }
-    if (TripSessionStore.getFormIds(ctx).length === 0) {
+    hilog.info(DOMAIN, TAG, 'pushAll updated %{public}d widget(s)', formIds.length);
+    if (formIds.length === 0) {
       WidgetController.decorate(ctx, view);
     }
     await WidgetController.syncLiveView(ctx, view);
-    if (TripSessionStore.getFormIds(ctx).length === 0) {
+    if (remember && formIds.length === 0) {
       view.imgName = '';
       TripSessionStore.write(ctx, KEY_LAST_VIEW, JSON.stringify(view));
     }
