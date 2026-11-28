@@ -4,6 +4,7 @@
 
 - **Lead challenge theme:** **Intelligence** (paired with **Unification** across HarmonyOS widgets, Live View, Knock-to-Share, and distributed continuation)
 - **Target platform:** HarmonyOS NEXT (`runtimeOS: HarmonyOS`, `compatibleSdkVersion` / `targetSdkVersion`: `6.1.0(23)`)
+- **UI design spec:** Strict zero-to-one-click booking surface defined in [UI_SPEC.md](UI_SPEC.md)
 - **Backend contract:** `v1` flat strict-ArkTS DTOs defined in [api_contract.md](api_contract.md) and mirrored verbatim in `entry/src/main/ets/common/Types.ets`
 
 ---
@@ -33,9 +34,9 @@ flowchart TD
             FW --> LLM --> PLAN
         end
 
-        subgraph UI["Flagship HUD & Voice Co-Pilot"]
-            HOME["SixtHomePage + CockpitSection + CarBrowseSheet"]
-            VOICE["VoiceCoPilotService + VoiceCopilotBar — @kit.CoreSpeechKit ASR + TTS"]
+        subgraph UI["Zero-to-One-Click UI & Voice Co-Pilot"]
+            HOME["SixtHomePage (Single-Viewport Booking) + ⋯ Overflow Sheet + CarBrowseSheet"]
+            VOICE["VoiceCoPilotService — @kit.CoreSpeechKit ASR + TTS"]
             CONT["ContinuationService + EntryAbility.onContinue — Distributed Handoff"]
             PLAN --> HOME
             VOICE <--> HOME
@@ -74,7 +75,7 @@ flowchart TD
 | --- | --- | --- |
 | **API & Config** | `entry/src/main/ets/common/Types.ets`, `TripApi.ets`, `BackendConfig.ets` | Strict-ArkTS `v1` DTOs, HTTP client for all 7 endpoints + `/v1/health`, runtime/rawfile backend config |
 | **Entry & Handoff** | `entry/src/main/ets/entryability/EntryAbility.ets`, `services/ContinuationService.ets` | Ability lifecycle, Share Want intake, Widget launch routing, distributed `onContinue` handoff |
-| **Main UI & HUD** | `entry/src/main/ets/pages/SixtHomePage.ets`, `components/*`, `pages/Index.ets`, `pages/DevServicesPage.ets` | Flagship one-tap planner, Voice Co-Pilot bar, confirmed In-Car Cockpit, direct Fleet Browse, developer & surfaces panels |
+| **Main UI & Overflow** | `entry/src/main/ets/pages/SixtHomePage.ets`, `components/Theme.ets`, `components/CarBrowseSheet.ets`, `pages/Index.ets`, `pages/DevServicesPage.ets` | Zero-to-one-click booking screen (`UI_SPEC.md`: Get my car → Book now + Voice Mic → Unlock), with Photos/OCR, AI Memory, Fleet Browse, Demo/Self-Heal, Settings, and Dev links behind `⋯` |
 | **On-Device Context** | `entry/src/main/ets/services/CalendarService.ets`, `MediaVisionService.ets`, `LocationService.ets`, `ShareService.ets`, `AgentMemoryService.ets`, `PrivacyFirewall.ets`, `PermissionService.ets` | Native kit readers, local OCR, GPS + MUC airport geofence, Knock-to-Share, local PII redaction (0 photos uploaded) |
 | **On-Device AI** | `entry/src/main/ets/services/LocalNeedsService.ets`, `TripPlanner.ets`, `DemoDataService.ets`, `DemoFixtures.ets` | `DataAugmentationKit` `localChatModel` + transparent EN/DE keyword rules, cross-process cached needs, fictional demo data seeding |
 | **Voice Co-Pilot** | `entry/src/main/ets/services/VoiceCoPilotService.ets` | On-device `@kit.CoreSpeechKit` `speechRecognizer` (ASR) + `textToSpeech` (TTS) with graceful emulator fallback |
