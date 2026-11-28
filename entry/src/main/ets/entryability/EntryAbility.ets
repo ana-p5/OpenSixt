@@ -33,8 +33,8 @@ export default class EntryAbility extends UIAbility {
     // Main window is created, set main page for this ability
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageCreate');
 
-    // P2-DEV-ONLY: start on Person 2's debug page; change back to 'pages/Index' before merging to main.
-    windowStage.loadContent('pages/DevServicesPage', (err) => {
+    // Start on the SIXT one-tap screen (Developer tools under Settings open the debug page).
+    windowStage.loadContent('pages/SixtHomePage', (err) => {
       if (err.code) {
         hilog.error(DOMAIN, 'testTag', 'Failed to load the content. Cause: %{public}s', JSON.stringify(err));
         return;
