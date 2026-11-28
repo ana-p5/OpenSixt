@@ -53,6 +53,7 @@ export class TripPlanner {
       photos: [],
       location: null,
       shared_items: [],
+      agent_memories: [],
       voice_prompt: '',
       demo_preset: '',
       fast_mock: config.fastMock

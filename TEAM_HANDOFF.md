@@ -81,8 +81,9 @@ Implement the HarmonyOS-only v1 backend in /home/ff/hack26 strictly following BA
   4. `ShareService.ets` (`@kit.ShareKit`):
      * Parses incoming `Want` shared flight emails/links into `SharedItemInput`.
      * Implements **Knock-to-Share** (`knockShare` listener / trigger) so tapping two phones sends `KnockSharePayload` and triggers `POST /v1/copilot` with `add_addon_code: "AD"` (Additional Driver).
-  5. `PrivacyFirewall.ets`:
-     * Aggregates all 4 native services, strips raw PII locally, and returns a clean `SenseRequest` ready for `ApiClient.sense(...)`.
+  5. `AgentMemoryService.ets` + `PrivacyFirewall.ets`:
+     * Stores/collects booking-relevant third-party AI agent memories/instructions (`agent_memories: string[]`, e.g. preferences from ChatGPT conversations) with a clearly labeled demo fixture fallback.
+     * Aggregates all native services + `agent_memories`, strips raw PII locally, and returns a clean `SenseRequest` ready for `ApiClient.sense(...)`.
 * **Done Looks Like:** Every service compiles in strict ArkTS (zero `any`/`unknown`), handles denied permissions gracefully without crashing, and exports clean typed async functions Person 4 can call with 1 line.
 
 #### Copy-Paste Prompt for Person 2's Agent

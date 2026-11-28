@@ -1,23 +1,15 @@
+import { SurfacesTestPanel } from '../widgets/SurfacesTestPanel';
+
+// Placeholder home screen: shows Person 3's surfaces test panel until Person 4's
+// real screens (ShadowVault / CoPilot / Cockpit) land.
 @Entry
 @Component
 struct Index {
-  @State message: string = 'Hello World';
-
   build() {
-    RelativeContainer() {
-      Text(this.message)
-        .id('HelloWorld')
-        .fontSize($r('app.float.page_text_font_size'))
-        .fontWeight(FontWeight.Bold)
-        .alignRules({
-          center: { anchor: '__container__', align: VerticalAlign.Center },
-          middle: { anchor: '__container__', align: HorizontalAlign.Center }
-        })
-        .onClick(() => {
-          this.message = 'Welcome';
-        })
+    Column() {
+      SurfacesTestPanel()
     }
-    .height('100%')
     .width('100%')
+    .height('100%')
   }
 }

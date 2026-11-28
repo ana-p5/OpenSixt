@@ -6,6 +6,7 @@ export class SenseOptions {
   voicePrompt: string = ''; // From Person 4's speech input, or ''
   demoPreset: string = '';  // '' | 'alpine_ski' | 'lake_como' | 'ikea_move'
   fastMock: boolean = false; // true = backend answers with its 50 ms mock
+  agentMemories: string[] = []; // Optional extra third-party AI agent memories/instructions
 }
 
 export class SenseBuild {
@@ -27,6 +28,7 @@ export class SenseService {
     fwOpts.voicePrompt = opts.voicePrompt;
     fwOpts.demoPreset = opts.demoPreset;
     fwOpts.fastMock = opts.fastMock;
+    fwOpts.agentMemories = opts.agentMemories;
     const result: FirewallResult = await PrivacyFirewall.buildSenseWithReport(fwOpts, ctx);
     return new SenseBuild(result.request, result.simulatedSources, result.privacy);
   }

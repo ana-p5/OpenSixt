@@ -6,6 +6,9 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 const DOMAIN = 0x0001;
 const TAG = 'BackendConfig';
 
+// Default public demo backend URL (overridable via local backend.json or runtime preferences).
+const DEFAULT_BASE_URL = 'https://syracuse-jill-procedure-reaching.trycloudflare.com';
+
 // Local, git-ignored file: entry/src/main/resources/rawfile/backend.json
 // Copy backend.example.json to backend.json and fill in your own values.
 const CONFIG_FILE = 'backend.json';
@@ -23,10 +26,10 @@ interface RawBackendConfig {
 }
 
 export class BackendConfig {
-  baseUrl: string = '';
+  baseUrl: string = DEFAULT_BASE_URL;
   demoSessionId: string = '';
   // When true, widgets render a clearly labelled local mock TripState instead of calling the backend.
-  useMock: boolean = true;
+  useMock: boolean = false;
   // Sent as SenseRequest.fast_mock: true = backend's fast mock, false = live SIXT Stage MCP.
   fastMock: boolean = true;
 
@@ -36,7 +39,10 @@ export class BackendConfig {
       const bytes: Uint8Array = ctx.resourceManager.getRawFileContentSync(CONFIG_FILE);
       const text: string = util.TextDecoder.create('utf-8').decodeToString(bytes);
       const raw = JSON.parse(text) as RawBackendConfig;
-      config.baseUrl = BackendConfig.clean(raw.base_url ?? '');
+      const rawUrl: string = BackendConfig.clean(raw.base_url ?? '');
+      if (rawUrl.length > 0) {
+        config.baseUrl = rawUrl;
+      }
       config.demoSessionId = raw.demo_session_id ?? '';
       config.useMock = raw.use_mock ?? (config.baseUrl.length === 0);
       config.fastMock = raw.fast_mock ?? true;
@@ -44,6 +50,8 @@ export class BackendConfig {
       hilog.warn(DOMAIN, TAG, 'No %{public}s found. %{public}s', CONFIG_FILE, JSON.stringify(err));
     }
     try {
+      // Reload from disk so the widget extension process sees runtime overrides written by the app.
+      preferences.removePreferencesFromCacheSync(ctx, { name: PREFS_NAME });
       const p = preferences.getPreferencesSync(ctx, { name: PREFS_NAME });
       const url = BackendConfig.clean(p.getSync(KEY_BASE_URL, '') as string);
       if (url.length > 0) {
@@ -71,6 +79,7 @@ export class BackendConfig {
 
   private static write(ctx: common.Context, key: string, value: preferences.ValueType): void {
     try {
+      preferences.removePreferencesFromCacheSync(ctx, { name: PREFS_NAME });
       const p = preferences.getPreferencesSync(ctx, { name: PREFS_NAME });
       p.putSync(key, value);
       p.flushSync();

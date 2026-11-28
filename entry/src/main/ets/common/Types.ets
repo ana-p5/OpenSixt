@@ -40,6 +40,7 @@ export interface SenseRequest {
   photos: PhotoInput[];                   // @kit.MediaLibraryKit (PhotoViewPicker)
   location: DeviceLocationInput | null;   // @kit.LocationKit
   shared_items: SharedItemInput[];        // @kit.ShareKit / Want receiver
+  agent_memories: string[];               // Third-party AI agent memories/instructions relevant to booking (e.g. ChatGPT)
   voice_prompt: string;                   // @kit.CoreSpeechKit or Celia Intent prompt
   demo_preset: string;                    // "" | "alpine_ski" | "lake_como" | "ikea_move"
   fast_mock: boolean;                     // true = 50ms mock response for rapid UI dev

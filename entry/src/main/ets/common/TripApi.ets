@@ -51,6 +51,7 @@ export class TripApi {
       photos: [],
       location: null,
       shared_items: [],
+      agent_memories: [],
       voice_prompt: '',
       demo_preset: preset,
       fast_mock: fastMock
