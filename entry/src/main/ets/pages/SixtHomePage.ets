@@ -410,13 +410,23 @@ struct SixtHomePage {
           })
       }
       .width('100%')
-      Text('Developer tools')
-        .fontSize(13)
-        .fontColor(MUTED)
-        .decoration({ type: TextDecorationType.Underline })
-        .onClick(() => {
-          this.getUIContext().getRouter().pushUrl({ url: 'pages/DevServicesPage' });
-        })
+      Row({ space: 16 }) {
+        Text('Developer tools')
+          .fontSize(13)
+          .fontColor(MUTED)
+          .decoration({ type: TextDecorationType.Underline })
+          .onClick(() => {
+            this.getUIContext().getRouter().pushUrl({ url: 'pages/DevServicesPage' });
+          })
+        Text('Widgets & Live View panel')
+          .fontSize(13)
+          .fontColor(MUTED)
+          .decoration({ type: TextDecorationType.Underline })
+          .onClick(() => {
+            this.getUIContext().getRouter().pushUrl({ url: 'pages/Index' });
+          })
+      }
+      .width('100%')
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')

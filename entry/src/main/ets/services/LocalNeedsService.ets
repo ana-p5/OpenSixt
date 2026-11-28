@@ -152,6 +152,9 @@ function buildCorpus(req: SenseRequest): Corpus {
     const shared: SharedItemInput = item;
     corpus.lines.push(`Shared (${shared.source}): ${shared.title} ${shared.text}`);
   }
+  for (const memory of req.agent_memories) {
+    corpus.lines.push(`Agent memory: ${memory}`);
+  }
   if (req.voice_prompt.length > 0) {
     corpus.lines.push(`Said: ${req.voice_prompt}`);
   }
