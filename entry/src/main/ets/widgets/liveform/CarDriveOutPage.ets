@@ -23,6 +23,7 @@ struct CarDriveOutPage {
   private formRect: formInfo.Rect | undefined = undefined;
   private radius: number = 0;
   private liveFormContext: common.LiveFormExtensionContext | undefined = undefined;
+  private sessionId: string = '';
 
   aboutToAppear(): void {
     this.uiContext = this.getUIContext();
@@ -31,6 +32,7 @@ struct CarDriveOutPage {
     this.formRect = storage?.get<formInfo.Rect>('formRect');
     this.radius = storage?.get<number>('borderRadius') ?? 0;
     this.liveFormContext = storage?.get<common.LiveFormExtensionContext>('context');
+    this.sessionId = storage?.get<string>('sessionId') ?? '';
   }
 
   private cardWidth(): number {
@@ -66,7 +68,7 @@ struct CarDriveOutPage {
       this.liveFormContext?.startAbilityByLiveForm({
         bundleName: bundleName,
         abilityName: 'EntryAbility',
-        parameters: { from: 'widget', screen: 'cockpit' }
+        parameters: { from: 'widget', screen: 'cockpit', session_id: this.sessionId }
       }).catch((err: BusinessError) => {
         hilog.error(DOMAIN, TAG, 'startAbilityByLiveForm failed %{public}d', err.code);
       });

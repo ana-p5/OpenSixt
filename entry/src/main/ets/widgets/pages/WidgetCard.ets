@@ -8,6 +8,7 @@ const cardStorage: LocalStorage = new LocalStorage();
 @Component
 struct WidgetCard {
   @LocalStorageProp('hasTrip') hasTrip: boolean = false;
+  @LocalStorageProp('sessionId') sessionId: string = '';
   @LocalStorageProp('badge') badge: string = '';
   @LocalStorageProp('carTitle') carTitle: string = '';
   @LocalStorageProp('carSubtitle') carSubtitle: string = '';
@@ -33,7 +34,7 @@ struct WidgetCard {
     postCardAction(this, {
       action: 'router',
       abilityName: 'EntryAbility',
-      params: { from: 'widget', screen: screen }
+      params: { from: 'widget', screen: screen, session_id: this.sessionId }
     });
   }
 

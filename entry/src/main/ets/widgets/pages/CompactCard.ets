@@ -7,6 +7,7 @@ const compactStorage: LocalStorage = new LocalStorage();
 @Component
 struct CompactCard {
   @LocalStorageProp('hasTrip') hasTrip: boolean = false;
+  @LocalStorageProp('sessionId') sessionId: string = '';
   @LocalStorageProp('badge') badge: string = '';
   @LocalStorageProp('carTitle') carTitle: string = '';
   @LocalStorageProp('pickupAt') pickupAt: string = '';
@@ -105,7 +106,7 @@ struct CompactCard {
       postCardAction(this, {
         action: 'router',
         abilityName: 'EntryAbility',
-        params: { from: 'widget', screen: 'copilot' }
+        params: { from: 'widget', screen: 'copilot', session_id: this.sessionId }
       });
     })
   }

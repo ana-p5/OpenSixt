@@ -1,6 +1,7 @@
 import { formInfo, LiveFormExtensionAbility, LiveFormInfo } from '@kit.FormKit';
 import { UIExtensionContentSession } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { TripSessionStore } from '../WidgetController';
 
 const DOMAIN = 0x0002;
 const TAG = 'SixthSenseLiveForm';
@@ -15,6 +16,7 @@ export default class SixthSenseLiveFormAbility extends LiveFormExtensionAbility 
     storage.setOrCreate('borderRadius', liveFormInfo.borderRadius);
     const rect: formInfo.Rect = liveFormInfo.rect;
     storage.setOrCreate('formRect', rect);
+    storage.setOrCreate('sessionId', TripSessionStore.getSessionId(this.context));
     hilog.info(DOMAIN, TAG, 'onLiveFormCreate %{public}s rect=%{public}s', liveFormInfo.formId, JSON.stringify(rect));
     session.loadContent('widgets/liveform/CarDriveOutPage', storage);
   }
