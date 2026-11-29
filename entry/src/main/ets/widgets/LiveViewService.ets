@@ -12,6 +12,7 @@ const SIXT_ORANGE = '#FFFF5F00';
 const HEAL_BLUE = '#FF1E6FD9';
 const DONE_GREEN = '#FF2E9E4F';
 const ERR_ALREADY_EXISTS = 1003500006;
+export const ERR_LIVE_VIEW_NOT_EXIST = 1003500009;
 
 // Shared across the app and widget processes (each has its own memory).
 const PREFS_NAME = 'sixt_liveview';
@@ -56,6 +57,10 @@ export class LiveViewService {
     }
   }
 
+  static isNotExistError(code: number): boolean {
+    return code === ERR_LIVE_VIEW_NOT_EXIST;
+  }
+
   static isActive(ctx: common.Context): boolean {
     return LiveViewService.read(ctx, KEY_ACTIVE, false) as boolean;
   }
@@ -84,8 +89,17 @@ export class LiveViewService {
     }
     try {
       if (LiveViewService.isActive(ctx)) {
-        await LiveViewService.update(ctx, data);
-        return new LiveViewResult(true, 'Live View updated');
+        try {
+          await LiveViewService.update(ctx, data);
+          return new LiveViewResult(true, 'Live View updated');
+        } catch (e) {
+          if (!LiveViewService.isNotExistError((e as BusinessError).code)) {
+            throw e as Error;
+          }
+          // User dismissed the Live View: reset local active state and recreate once below.
+          hilog.info(DOMAIN, TAG, 'Live View missing (%{public}d); restarting', ERR_LIVE_VIEW_NOT_EXIST);
+          LiveViewService.remember(ctx, false, '');
+        }
       }
       try {
         await liveViewManager.startLiveView(await LiveViewService.build(ctx, data, LiveViewService.nextSequence(ctx)));
@@ -96,7 +110,7 @@ export class LiveViewService {
         if ((e as BusinessError).code !== ERR_ALREADY_EXISTS) {
           throw e as Error;
         }
-        // Started earlier by the other process: take it over with an update.
+        // Started earlier by the other process: take it over with an update (once, no recursion).
         await LiveViewService.update(ctx, data);
         return new LiveViewResult(true, 'Live View updated');
       }
@@ -128,7 +142,11 @@ export class LiveViewService {
       }
     } catch (e) {
       const err = e as BusinessError;
-      hilog.error(DOMAIN, TAG, 'stopLiveView failed %{public}d %{public}s', err.code, err.message);
+      if (LiveViewService.isNotExistError(err.code)) {
+        hilog.info(DOMAIN, TAG, 'stopLiveView skipped: Live View already dismissed');
+      } else {
+        hilog.error(DOMAIN, TAG, 'stopLiveView failed %{public}d %{public}s', err.code, err.message);
+      }
     }
     LiveViewService.remember(ctx, false, '');
   }

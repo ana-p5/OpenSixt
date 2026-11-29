@@ -119,6 +119,7 @@ function copyView(src: WidgetView, dst: WidgetView): void {
   dst.bayHint = src.bayHint ?? '';
   dst.isWinter = src.isWinter ?? false;
   dst.searchState = src.searchState ?? SEARCH_IDLE;
+  dst.agentStage = src.agentStage ?? '';
   dst.aiSignals = src.aiSignals ?? '';
   dst.liveActive = src.liveActive ?? false;
   dst.liveCapsule = src.liveCapsule ?? '';
@@ -129,6 +130,7 @@ function copyView(src: WidgetView, dst: WidgetView): void {
   dst.aiReason = src.aiReason ?? '';
   dst.isMock = src.isMock ?? false;
   dst.message = src.message ?? '';
+  dst.busy = src.busy ?? false;
 }
 
 // ---------------------------------------------------------------
@@ -219,6 +221,14 @@ const failedImageUrls: Set<string> = new Set<string>();
 const ERR_FORM_NOT_EXIST = 16501001;
 
 export class WidgetController {
+  static cleanViewCopy(src: WidgetView): WidgetView {
+    const dst = new WidgetView();
+    copyView(src, dst);
+    dst.imgName = '';
+    dst.formImages = {};
+    return dst;
+  }
+
   // Last rendered view (without images) so a newly added widget shows something instantly.
   static cachedView(ctx: common.Context): WidgetView {
     const view = new WidgetView();
@@ -230,6 +240,8 @@ export class WidgetController {
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'Cached view unreadable: %{public}s', JSON.stringify(err));
     }
+    view.busy = false;
+    view.agentStage = '';
     view.searchState = WidgetController.searchState(ctx);
     if (!view.hasTrip && view.message.length === 0) {
       view.message = 'Loading trip…';
@@ -269,7 +281,7 @@ export class WidgetController {
     await WidgetController.pushAll(ctx, WidgetController.fromTrip(trip));
   }
 
-  // "Start over", a cancelled booking or a new test profile: no trip anywhere, "Get my car".
+  // "Start over" or a cancelled booking: no trip anywhere, "Get my car".
   static async clearTrip(ctx: common.Context): Promise<void> {
     TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_IDLE);
     TripSessionStore.write(ctx, KEY_SEARCH_ERROR, '');
@@ -334,11 +346,17 @@ export class WidgetController {
       hilog.warn(DOMAIN, TAG, 'Ignoring unknown widget action "%{public}s"', action);
       return;
     }
+    const config = BackendConfig.load(ctx);
+    if (config.baseUrl.length === 0) {
+      const errView = WidgetController.cachedView(ctx);
+      errView.message = 'Backend URL not set';
+      await WidgetController.pushAll(ctx, errView, false);
+      return;
+    }
     const busyView = WidgetController.cachedView(ctx);
     busyView.busy = true;
     await WidgetController.push(ctx, formId, busyView, false);
 
-    const config = BackendConfig.load(ctx);
     const sessionId = TripSessionStore.getSessionId(ctx);
     const api = new TripApi(config.baseUrl);
     let view: WidgetView | null = null;
@@ -532,6 +550,11 @@ export class WidgetController {
     if (sessionId.length === 0 || WidgetController.searchState(ctx) !== SEARCH_FOUND) {
       return WidgetController.cachedView(ctx);
     }
+    if (config.baseUrl.length === 0) {
+      const stale = WidgetController.cachedView(ctx);
+      stale.message = 'Backend URL not set';
+      return stale;
+    }
     try {
       const trip = await new TripApi(config.baseUrl).getTrip(sessionId);
       if (trip.status === 'cancelled') {
@@ -635,24 +658,22 @@ export class WidgetController {
     if (view.agentStage.length > 0 && WidgetController.searchState(ctx) !== SEARCH_RUNNING) {
       return;
     }
-    const formIds = await WidgetController.resolveFormIds(ctx);
-    const imageUrl = view.imgName;
-    for (const formId of formIds) {
-      view.imgName = imageUrl;
-      await WidgetController.push(ctx, formId, view, remember);
-    }
-    hilog.info(DOMAIN, TAG, 'pushAll updated %{public}d widget(s)', formIds.length);
-    if (formIds.length === 0) {
-      WidgetController.decorate(ctx, view);
+    const payload: WidgetView = WidgetController.cleanViewCopy(view);
+    WidgetController.decorate(ctx, payload);
+    if (remember) {
+      TripSessionStore.write(ctx, KEY_LAST_VIEW, JSON.stringify(payload));
     }
     // Live View is off for now (LIVE_VIEW_ENABLED); make sure an old one is not left showing.
     if (LiveViewService.isActive(ctx)) {
       await LiveViewService.stopLiveView(ctx);
     }
-    if (remember && formIds.length === 0) {
-      view.imgName = '';
-      TripSessionStore.write(ctx, KEY_LAST_VIEW, JSON.stringify(view));
+    const formIds: string[] = await WidgetController.resolveFormIds(ctx);
+    if (formIds.length === 0) {
+      hilog.info(DOMAIN, TAG, 'pushAll updated 0 widget(s)');
+      return;
     }
+    await WidgetController.pushToForms(ctx, formIds, payload, view.imgName);
+    hilog.info(DOMAIN, TAG, 'pushAll updated %{public}d widget(s)', formIds.length);
   }
 
   // Derive the shared state shown on the widgets from the stored flags.
@@ -679,32 +700,31 @@ export class WidgetController {
 
   private static async push(ctx: common.Context, formId: string, view: WidgetView,
     remember: boolean = true): Promise<void> {
-    view.formImages = {};
-    WidgetController.decorate(ctx, view);
-    const imageUrl = WidgetController.imageFor(ctx, view, view.imgName);
-    view.imgName = '';
+    const payload: WidgetView = WidgetController.cleanViewCopy(view);
+    WidgetController.decorate(ctx, payload);
+    if (remember) {
+      TripSessionStore.write(ctx, KEY_LAST_VIEW, JSON.stringify(payload));
+    }
+    await WidgetController.pushToForms(ctx, [formId], payload, view.imgName);
+  }
+
+  private static async pushToForms(ctx: common.Context, formIds: string[], payload: WidgetView,
+    sourceImgUrl: string): Promise<void> {
+    const imageUrl: string = WidgetController.imageFor(ctx, payload, sourceImgUrl);
     let imageFile: fs.File | null = null;
     try {
       if (imageUrl.startsWith('http') && !failedImageUrls.has(imageUrl)) {
         imageFile = await WidgetController.downloadImage(ctx, imageUrl);
         if (imageFile !== null) {
-          const key = `car_${Date.now()}`;
-          view.imgName = key;
-          view.formImages[key] = imageFile.fd;
+          const key: string = `car_${Date.now()}`;
+          const formImages: Record<string, number> = {};
+          formImages[key] = imageFile.fd;
+          payload.imgName = key;
+          payload.formImages = formImages;
         }
       }
-      if (remember) {
-        TripSessionStore.write(ctx, KEY_LAST_VIEW, JSON.stringify(view));
-      }
-      try {
-        await formProvider.updateForm(formId, WidgetController.toBindingData(view));
-      } catch (err) {
-        if ((err as BusinessError).code === ERR_FORM_NOT_EXIST) {
-          TripSessionStore.removeFormId(ctx, formId);
-          hilog.info(DOMAIN, TAG, 'Removed stale widget %{public}s', formId);
-          return;
-        }
-        hilog.error(DOMAIN, TAG, 'updateForm %{public}s failed: %{public}s', formId, JSON.stringify(err));
+      for (const formId of formIds) {
+        await WidgetController.sendUpdate(ctx, formId, payload);
       }
     } finally {
       if (imageFile !== null) {
@@ -714,6 +734,19 @@ export class WidgetController {
           // Ignore fd cleanup errors.
         }
       }
+    }
+  }
+
+  private static async sendUpdate(ctx: common.Context, formId: string, payload: WidgetView): Promise<void> {
+    try {
+      await formProvider.updateForm(formId, WidgetController.toBindingData(payload));
+    } catch (err) {
+      if ((err as BusinessError).code === ERR_FORM_NOT_EXIST) {
+        TripSessionStore.removeFormId(ctx, formId);
+        hilog.info(DOMAIN, TAG, 'Removed stale widget %{public}s', formId);
+        return;
+      }
+      hilog.error(DOMAIN, TAG, 'updateForm %{public}s failed: %{public}s', formId, JSON.stringify(err));
     }
   }
 
