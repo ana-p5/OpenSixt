@@ -1,49 +1,111 @@
 import { common } from '@kit.AbilityKit';
+import { util } from '@kit.ArkTS';
+import { audio } from '@kit.AudioKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { speechRecognizer, textToSpeech } from '@kit.CoreSpeechKit';
+import { textToSpeech } from '@kit.CoreSpeechKit';
 import { p2Error, p2Info, p2Warn } from './P2Log';
 import { PermissionService } from './PermissionService';
 
 const TAG: string = 'VoiceCoPilot';
-const CAP_SPEECH_RECOGNIZER: string = 'SystemCapability.AI.SpeechRecognizer';
 const CAP_TEXT_TO_SPEECH: string = 'SystemCapability.AI.TextToSpeech';
-const ASR_SAMPLE_RATE: number = 16000;
-const ASR_SOUND_CHANNEL: number = 1;
-const ASR_SAMPLE_BIT: number = 16;
-const ASR_VAD_BEGIN_MS: number = 2000;
-const ASR_VAD_END_MS: number = 3000;
-const ASR_MAX_DURATION_MS: number = 20000;
+const CAPTURE_SAMPLE_RATE: number = 16000;
+const CAPTURE_CHANNELS: number = 1;
+const CAPTURE_BITS_PER_SAMPLE: number = 16;
+const CAPTURE_BYTES_PER_SAMPLE: number = CAPTURE_BITS_PER_SAMPLE / 8;
+const CAPTURE_BYTES_PER_SEC: number = CAPTURE_SAMPLE_RATE * CAPTURE_CHANNELS * CAPTURE_BYTES_PER_SAMPLE;
+const MAX_CAPTURE_SECONDS: number = 15;
+const MAX_CAPTURE_BYTES: number = CAPTURE_BYTES_PER_SEC * MAX_CAPTURE_SECONDS; // 480000 bytes (15s @ 16kHz PCM16 mono)
+const MIN_CAPTURE_BYTES: number = 6400; // 200ms @ 16kHz PCM16 mono
+const LEVEL_THROTTLE_MS: number = 80;
+const WAV_HEADER_BYTES: number = 44;
 
-export type SpeechTextCallback = (text: string) => void;
-export type SpeechErrorCallback = (message: string) => void;
+export class RecordedAudio {
+  wavBase64: string;
+  durationMs: number;
+  byteLength: number;
 
-// Native HarmonyOS NEXT Voice Co-Pilot service powered by @kit.CoreSpeechKit:
-// - Real on-device / system ASR via speechRecognizer (with ohos.permission.MICROPHONE).
-// - Real system TTS via textToSpeech for speaking TripState.spoken_reply aloud.
-// Gracefully degrades on emulators that lack CoreSpeechKit voice models without crashing.
+  constructor(wavBase64: string, durationMs: number, byteLength: number) {
+    this.wavBase64 = wavBase64;
+    this.durationMs = durationMs;
+    this.byteLength = byteLength;
+  }
+}
+
+export type AudioLevelCallback = (rms: number, elapsedMs: number) => void;
+
+function writeAscii(view: DataView, offset: number, text: string): void {
+  for (let i: number = 0; i < text.length; i++) {
+    view.setUint8(offset + i, text.charCodeAt(i) & 0xFF);
+  }
+}
+
+// Pure-logic RIFF/WAVE encoder wrapping signed 16-bit little-endian PCM bytes with a 44-byte header.
+export function encodePcm16ToWav(
+  pcmBytes: Uint8Array,
+  sampleRate: number = 16000,
+  channels: number = 1
+): Uint8Array {
+  const bitsPerSample: number = 16;
+  const blockAlign: number = channels * (bitsPerSample / 8);
+  const byteRate: number = sampleRate * blockAlign;
+  const dataSize: number = pcmBytes.byteLength;
+  const buffer: ArrayBuffer = new ArrayBuffer(WAV_HEADER_BYTES + dataSize);
+  const view: DataView = new DataView(buffer);
+
+  // RIFF chunk descriptor
+  writeAscii(view, 0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(view, 8, 'WAVE');
+
+  // fmt sub-chunk (PCM format = 1)
+  writeAscii(view, 12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bitsPerSample, true);
+
+  // data sub-chunk
+  writeAscii(view, 36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  const wav: Uint8Array = new Uint8Array(buffer);
+  if (dataSize > 0) {
+    wav.set(pcmBytes, WAV_HEADER_BYTES);
+  }
+  return wav;
+}
+
+// Native HarmonyOS NEXT Voice Co-Pilot service:
+// - Raw microphone capture via @kit.AudioKit (AudioCapturer, PCM16 16kHz mono -> WAV Base64)
+//   for cloud LLM Copilot voice understanding (POST /v1/copilot/voice).
+// - System TTS via @kit.CoreSpeechKit (textToSpeech) for speaking TripState.spoken_reply aloud,
+//   gracefully silent on emulators without voice packs.
 export class VoiceCoPilotService {
-  private static asrEngine: speechRecognizer.SpeechRecognitionEngine | null = null;
+  private static capturer: audio.AudioCapturer | null = null;
+  private static recording: boolean = false;
+  private static chunks: Uint8Array[] = [];
+  private static capturedBytes: number = 0;
+  private static recordStartMs: number = 0;
+  private static lastLevelEmitMs: number = 0;
+  private static statusMessage: string = '';
+  private static onLevelCb: AudioLevelCallback | null = null;
+
   private static ttsEngine: textToSpeech.TextToSpeechEngine | null = null;
   private static ttsReady: boolean = false;
-  private static listening: boolean = false;
-  private static activeSessionId: string = '';
-  private static asrSessionSeq: number = 0;
   private static speakSeq: number = 0;
-  private static latestTranscript: string = '';
-  private static finalDelivered: boolean = false;
-  private static onPartialCb: SpeechTextCallback | null = null;
-  private static onFinalCb: SpeechTextCallback | null = null;
-  private static onErrorCb: SpeechErrorCallback | null = null;
 
-  static isAsrSupported(): boolean {
-    try {
-      return canIUse(CAP_SPEECH_RECOGNIZER);
-    } catch (_err) {
-      return false;
-    }
+  static isRecording(): boolean {
+    return VoiceCoPilotService.recording;
   }
 
-  static isTtsSupported(): boolean {
+  static lastStatus(): string {
+    return VoiceCoPilotService.statusMessage;
+  }
+
+  static ttsAvailable(): boolean {
     try {
       return canIUse(CAP_TEXT_TO_SPEECH);
     } catch (_err) {
@@ -51,26 +113,149 @@ export class VoiceCoPilotService {
     }
   }
 
-  static isListening(): boolean {
-    return VoiceCoPilotService.listening;
-  }
+  static async startRecording(
+    ctx: common.UIAbilityContext,
+    onLevel?: AudioLevelCallback
+  ): Promise<boolean> {
+    // Pause any active TTS playback so the microphone does not capture our own prompt.
+    VoiceCoPilotService.stopSpeaking();
+    VoiceCoPilotService.statusMessage = '';
 
-  static async speak(text: string): Promise<boolean> {
-    const cleanText: string = text.trim();
-    if (cleanText.length === 0) {
+    if (VoiceCoPilotService.recording || VoiceCoPilotService.capturer !== null) {
+      await VoiceCoPilotService.cancelRecording();
+    }
+
+    const granted: boolean = await PermissionService.ensurePermissions(['ohos.permission.MICROPHONE'], ctx);
+    if (!granted) {
+      VoiceCoPilotService.statusMessage = 'Microphone permission denied — enable microphone access or type your request below';
+      p2Warn(TAG, VoiceCoPilotService.statusMessage);
       return false;
     }
 
-    if (!VoiceCoPilotService.isTtsSupported()) {
-      p2Warn(TAG, 'CoreSpeechKit TTS SystemCapability unavailable on this device');
+    const capturer: audio.AudioCapturer | null = await VoiceCoPilotService.createCapturerWithFallback();
+    if (capturer === null) {
+      VoiceCoPilotService.statusMessage = 'Microphone unavailable on this device — type your request below';
+      p2Warn(TAG, VoiceCoPilotService.statusMessage);
       return false;
+    }
+
+    VoiceCoPilotService.chunks = [];
+    VoiceCoPilotService.capturedBytes = 0;
+    VoiceCoPilotService.recordStartMs = Date.now();
+    VoiceCoPilotService.lastLevelEmitMs = 0;
+    VoiceCoPilotService.onLevelCb = onLevel !== undefined ? onLevel : null;
+    VoiceCoPilotService.capturer = capturer;
+    VoiceCoPilotService.recording = true;
+
+    try {
+      capturer.on('readData', (buf: ArrayBuffer): void => {
+        VoiceCoPilotService.handleReadData(buf);
+      });
+      await capturer.start();
+      VoiceCoPilotService.statusMessage = 'Listening...';
+      p2Info(TAG, 'REAL AudioKit AudioCapturer recording started (16kHz PCM16 mono)');
+      return true;
+    } catch (err) {
+      const bizErr: BusinessError = err as BusinessError;
+      p2Error(TAG, `AudioCapturer start failed: code=${bizErr.code} msg=${bizErr.message}`);
+      VoiceCoPilotService.recording = false;
+      VoiceCoPilotService.onLevelCb = null;
+      VoiceCoPilotService.chunks = [];
+      VoiceCoPilotService.capturedBytes = 0;
+      VoiceCoPilotService.capturer = null;
+      await VoiceCoPilotService.releaseCapturerQuietly(capturer, false);
+      VoiceCoPilotService.statusMessage = 'Microphone unavailable on this device — type your request below';
+      return false;
+    }
+  }
+
+  static async stopRecording(): Promise<RecordedAudio | null> {
+    const activeCapturer: audio.AudioCapturer | null = VoiceCoPilotService.capturer;
+    VoiceCoPilotService.recording = false;
+    VoiceCoPilotService.capturer = null;
+    VoiceCoPilotService.onLevelCb = null;
+
+    if (activeCapturer !== null) {
+      await VoiceCoPilotService.releaseCapturerQuietly(activeCapturer, true);
+    }
+
+    const collectedChunks: Uint8Array[] = VoiceCoPilotService.chunks;
+    const rawTotalBytes: number = VoiceCoPilotService.capturedBytes;
+    VoiceCoPilotService.chunks = [];
+    VoiceCoPilotService.capturedBytes = 0;
+
+    // Ensure 16-bit PCM frame alignment.
+    const totalBytes: number = rawTotalBytes - (rawTotalBytes % CAPTURE_BYTES_PER_SAMPLE);
+    if (totalBytes < MIN_CAPTURE_BYTES) {
+      VoiceCoPilotService.statusMessage = 'Recording too short — hold or speak a bit longer';
+      p2Warn(TAG, `Audio capture too short: ${totalBytes} bytes (< ${MIN_CAPTURE_BYTES})`);
+      return null;
+    }
+
+    const pcm: Uint8Array = new Uint8Array(totalBytes);
+    let offset: number = 0;
+    for (let i: number = 0; i < collectedChunks.length; i++) {
+      const chunk: Uint8Array = collectedChunks[i];
+      const remaining: number = totalBytes - offset;
+      if (remaining <= 0) {
+        break;
+      }
+      if (chunk.byteLength <= remaining) {
+        pcm.set(chunk, offset);
+        offset += chunk.byteLength;
+      } else {
+        pcm.set(chunk.subarray(0, remaining), offset);
+        offset += remaining;
+      }
+    }
+
+    const durationMs: number = Math.round((totalBytes / CAPTURE_BYTES_PER_SEC) * 1000);
+    const wav: Uint8Array = encodePcm16ToWav(pcm, CAPTURE_SAMPLE_RATE, CAPTURE_CHANNELS);
+
+    try {
+      const helper: util.Base64Helper = new util.Base64Helper();
+      const wavBase64: string = helper.encodeToStringSync(wav);
+      VoiceCoPilotService.statusMessage = '';
+      p2Info(TAG, `Audio capture stopped: ${durationMs}ms, ${wav.byteLength} bytes WAV`);
+      return new RecordedAudio(wavBase64, durationMs, wav.byteLength);
+    } catch (err) {
+      const bizErr: BusinessError = err as BusinessError;
+      p2Error(TAG, `WAV Base64 encoding failed: code=${bizErr.code} msg=${bizErr.message}`);
+      VoiceCoPilotService.statusMessage = 'Failed to encode voice recording — please try again';
+      return null;
+    }
+  }
+
+  static async cancelRecording(): Promise<void> {
+    const activeCapturer: audio.AudioCapturer | null = VoiceCoPilotService.capturer;
+    VoiceCoPilotService.recording = false;
+    VoiceCoPilotService.capturer = null;
+    VoiceCoPilotService.onLevelCb = null;
+    VoiceCoPilotService.chunks = [];
+    VoiceCoPilotService.capturedBytes = 0;
+    VoiceCoPilotService.statusMessage = '';
+
+    if (activeCapturer !== null) {
+      await VoiceCoPilotService.releaseCapturerQuietly(activeCapturer, true);
+    }
+  }
+
+  static async speak(text: string): Promise<void> {
+    const cleanText: string = text.trim();
+    if (cleanText.length === 0) {
+      return;
+    }
+
+    if (!VoiceCoPilotService.ttsAvailable()) {
+      p2Warn(TAG, 'CoreSpeechKit TTS SystemCapability unavailable on this device');
+      return;
     }
 
     try {
       const ready: boolean = await VoiceCoPilotService.ensureTtsEngine();
       if (!ready || VoiceCoPilotService.ttsEngine === null) {
         p2Warn(TAG, 'CoreSpeechKit TTS engine unavailable (expected on emulator without voice packs)');
-        return false;
+        return;
       }
 
       try {
@@ -87,11 +272,9 @@ export class VoiceCoPilotService {
       };
       VoiceCoPilotService.ttsEngine.speak(cleanText, speakParams);
       p2Info(TAG, `REAL CoreSpeechKit TTS speaking (${cleanText.length} chars)`);
-      return true;
     } catch (err) {
       const bizErr: BusinessError = err as BusinessError;
       p2Warn(TAG, `CoreSpeechKit TTS speak failed: code=${bizErr.code} msg=${bizErr.message}`);
-      return false;
     }
   }
 
@@ -107,182 +290,8 @@ export class VoiceCoPilotService {
     }
   }
 
-  static async startListening(
-    ctx: common.UIAbilityContext,
-    onPartial: SpeechTextCallback,
-    onFinal: SpeechTextCallback,
-    onError: SpeechErrorCallback
-  ): Promise<boolean> {
-    // Pause any active TTS playback so the microphone does not capture our own prompt.
-    VoiceCoPilotService.stopSpeaking();
-
-    if (!VoiceCoPilotService.isAsrSupported()) {
-      const msg: string = 'Voice recognition is not supported on this device';
-      p2Warn(TAG, msg);
-      onError(msg);
-      return false;
-    }
-
-    const granted: boolean = await PermissionService.ensurePermissions(['ohos.permission.MICROPHONE'], ctx);
-    if (!granted) {
-      const msg: string = 'Microphone permission denied';
-      p2Warn(TAG, msg);
-      onError(msg);
-      return false;
-    }
-
-    if (VoiceCoPilotService.listening) {
-      VoiceCoPilotService.cancelActiveSession();
-    }
-
-    const engine: speechRecognizer.SpeechRecognitionEngine | null = await VoiceCoPilotService.ensureAsrEngine();
-    if (engine === null) {
-      const msg: string = 'Voice recognition engine unavailable on this device (emulator lacks CoreSpeechKit ASR)';
-      p2Warn(TAG, msg);
-      onError(msg);
-      return false;
-    }
-
-    try {
-      if (engine.isBusy()) {
-        VoiceCoPilotService.cancelActiveSession();
-      }
-    } catch (_busyErr) {
-      // Continue starting listening if isBusy check is not supported.
-    }
-
-    VoiceCoPilotService.asrSessionSeq += 1;
-    const sessionId: string = `sixt-asr-${Date.now()}-${VoiceCoPilotService.asrSessionSeq}`;
-    VoiceCoPilotService.activeSessionId = sessionId;
-    VoiceCoPilotService.latestTranscript = '';
-    VoiceCoPilotService.finalDelivered = false;
-    VoiceCoPilotService.onPartialCb = onPartial;
-    VoiceCoPilotService.onFinalCb = onFinal;
-    VoiceCoPilotService.onErrorCb = onError;
-
-    const listener: speechRecognizer.RecognitionListener = {
-      onStart(sid: string, eventMessage: string): void {
-        VoiceCoPilotService.listening = true;
-        p2Info(TAG, `ASR onStart session=${sid} msg=${eventMessage}`);
-      },
-      onEvent(sid: string, eventCode: number, eventMessage: string): void {
-        p2Info(TAG, `ASR onEvent session=${sid} code=${eventCode} msg=${eventMessage}`);
-      },
-      onResult(sid: string, result: speechRecognizer.SpeechRecognitionResult): void {
-        const text: string = (result.result ?? '').trim();
-        p2Info(TAG, `ASR onResult session=${sid} isFinal=${result.isFinal} isLast=${result.isLast} len=${text.length}`);
-        if (text.length > 0) {
-          VoiceCoPilotService.latestTranscript = text;
-          if (VoiceCoPilotService.onPartialCb !== null) {
-            VoiceCoPilotService.onPartialCb(text);
-          }
-        }
-        if ((result.isFinal || result.isLast) && !VoiceCoPilotService.finalDelivered) {
-          VoiceCoPilotService.listening = false;
-          if (VoiceCoPilotService.latestTranscript.length > 0) {
-            VoiceCoPilotService.finalDelivered = true;
-            const cb: SpeechTextCallback | null = VoiceCoPilotService.onFinalCb;
-            if (cb !== null) {
-              cb(VoiceCoPilotService.latestTranscript);
-            }
-          }
-        }
-      },
-      onComplete(sid: string, eventMessage: string): void {
-        VoiceCoPilotService.listening = false;
-        p2Info(TAG, `ASR onComplete session=${sid} msg=${eventMessage}`);
-        if (!VoiceCoPilotService.finalDelivered && VoiceCoPilotService.latestTranscript.length > 0) {
-          VoiceCoPilotService.finalDelivered = true;
-          const cb: SpeechTextCallback | null = VoiceCoPilotService.onFinalCb;
-          if (cb !== null) {
-            cb(VoiceCoPilotService.latestTranscript);
-          }
-        }
-      },
-      onError(sid: string, errorCode: number, errorMessage: string): void {
-        VoiceCoPilotService.listening = false;
-        p2Warn(TAG, `ASR onError session=${sid} code=${errorCode} msg=${errorMessage}`);
-        const cb: SpeechErrorCallback | null = VoiceCoPilotService.onErrorCb;
-        if (cb !== null) {
-          const friendly: string = errorMessage.trim().length > 0
-            ? errorMessage.trim()
-            : `Speech recognition error (${errorCode})`;
-          cb(friendly);
-        }
-      }
-    };
-
-    try {
-      engine.setListener(listener);
-
-      const audioInfo: speechRecognizer.AudioInfo = {
-        audioType: 'pcm',
-        sampleRate: ASR_SAMPLE_RATE,
-        soundChannel: ASR_SOUND_CHANNEL,
-        sampleBit: ASR_SAMPLE_BIT
-      };
-      // recognitionMode: 0 enables real-time built-in microphone capture via CoreSpeechKit.
-      const startExtraParams: Record<string, Object> = {
-        'recognitionMode': 0,
-        'vadBegin': ASR_VAD_BEGIN_MS,
-        'vadEnd': ASR_VAD_END_MS,
-        'maxAudioDuration': ASR_MAX_DURATION_MS
-      };
-      const startParams: speechRecognizer.StartParams = {
-        sessionId: sessionId,
-        audioInfo: audioInfo,
-        extraParams: startExtraParams
-      };
-
-      engine.startListening(startParams);
-      VoiceCoPilotService.listening = true;
-      p2Info(TAG, `REAL CoreSpeechKit ASR listening started (session=${sessionId})`);
-      return true;
-    } catch (err) {
-      VoiceCoPilotService.listening = false;
-      const bizErr: BusinessError = err as BusinessError;
-      const msg: string = `Failed to start voice recognition (code ${bizErr.code})`;
-      p2Error(TAG, `startListening failed: code=${bizErr.code} msg=${bizErr.message}`);
-      onError(msg);
-      return false;
-    }
-  }
-
-  static stopListening(): void {
-    const engine: speechRecognizer.SpeechRecognitionEngine | null = VoiceCoPilotService.asrEngine;
-    const sid: string = VoiceCoPilotService.activeSessionId;
-    VoiceCoPilotService.listening = false;
-
-    if (engine === null || sid.length === 0) {
-      return;
-    }
-
-    try {
-      engine.finish(sid);
-      p2Info(TAG, `ASR finish requested (session=${sid})`);
-    } catch (finishErr) {
-      const bizErr: BusinessError = finishErr as BusinessError;
-      p2Warn(TAG, `ASR finish warning: code=${bizErr.code} msg=${bizErr.message}`);
-      try {
-        engine.cancel(sid);
-      } catch (_cancelErr) {
-        // Ignore secondary cancel errors on teardown.
-      }
-    }
-  }
-
-  static shutdown(): void {
-    VoiceCoPilotService.cancelActiveSession();
-
-    if (VoiceCoPilotService.asrEngine !== null) {
-      try {
-        VoiceCoPilotService.asrEngine.shutdown();
-      } catch (err) {
-        const bizErr: BusinessError = err as BusinessError;
-        p2Warn(TAG, `ASR shutdown warning: code=${bizErr.code} msg=${bizErr.message}`);
-      }
-      VoiceCoPilotService.asrEngine = null;
-    }
+  static async shutdown(): Promise<void> {
+    await VoiceCoPilotService.cancelRecording();
 
     if (VoiceCoPilotService.ttsEngine !== null) {
       try {
@@ -296,77 +305,119 @@ export class VoiceCoPilotService {
     }
 
     VoiceCoPilotService.ttsReady = false;
-    VoiceCoPilotService.listening = false;
-    VoiceCoPilotService.activeSessionId = '';
-    VoiceCoPilotService.latestTranscript = '';
-    VoiceCoPilotService.finalDelivered = false;
-    VoiceCoPilotService.onPartialCb = null;
-    VoiceCoPilotService.onFinalCb = null;
-    VoiceCoPilotService.onErrorCb = null;
   }
 
-  private static cancelActiveSession(): void {
-    const engine: speechRecognizer.SpeechRecognitionEngine | null = VoiceCoPilotService.asrEngine;
-    const sid: string = VoiceCoPilotService.activeSessionId;
-    VoiceCoPilotService.listening = false;
-    if (engine === null || sid.length === 0) {
+  private static handleReadData(buf: ArrayBuffer): void {
+    if (!VoiceCoPilotService.recording || buf.byteLength === 0) {
       return;
     }
-    try {
-      engine.cancel(sid);
-    } catch (err) {
-      const bizErr: BusinessError = err as BusinessError;
-      p2Warn(TAG, `ASR cancel warning: code=${bizErr.code} msg=${bizErr.message}`);
-    }
-  }
-
-  private static async ensureAsrEngine(): Promise<speechRecognizer.SpeechRecognitionEngine | null> {
-    if (VoiceCoPilotService.asrEngine !== null) {
-      return VoiceCoPilotService.asrEngine;
+    const remaining: number = MAX_CAPTURE_BYTES - VoiceCoPilotService.capturedBytes;
+    if (remaining <= 0) {
+      return;
     }
 
-    // Prefer English (en-US) for SIXT voice commands; fall back to zh-CN if en-US model is absent.
-    const enEngine: speechRecognizer.SpeechRecognitionEngine | null =
-      await VoiceCoPilotService.tryCreateAsrEngine('en-US', '');
-    if (enEngine !== null) {
-      VoiceCoPilotService.asrEngine = enEngine;
-      return enEngine;
+    const copyLen: number = buf.byteLength <= remaining ? buf.byteLength : remaining;
+    const chunk: Uint8Array = new Uint8Array(copyLen);
+    chunk.set(new Uint8Array(buf, 0, copyLen));
+    VoiceCoPilotService.chunks.push(chunk);
+    VoiceCoPilotService.capturedBytes += copyLen;
+
+    const cb: AudioLevelCallback | null = VoiceCoPilotService.onLevelCb;
+    if (cb === null) {
+      return;
     }
 
-    const zhEngine: speechRecognizer.SpeechRecognitionEngine | null =
-      await VoiceCoPilotService.tryCreateAsrEngine('zh-CN', 'CN');
-    if (zhEngine !== null) {
-      VoiceCoPilotService.asrEngine = zhEngine;
-      return zhEngine;
-    }
-
-    return null;
-  }
-
-  private static async tryCreateAsrEngine(
-    language: string,
-    locate: string
-  ): Promise<speechRecognizer.SpeechRecognitionEngine | null> {
-    try {
-      const extraParams: Record<string, Object> = {
-        'recognizerMode': 'short'
-      };
-      if (locate.length > 0) {
-        extraParams['locate'] = locate;
+    const now: number = Date.now();
+    if (
+      VoiceCoPilotService.lastLevelEmitMs === 0 ||
+      now - VoiceCoPilotService.lastLevelEmitMs >= LEVEL_THROTTLE_MS
+    ) {
+      VoiceCoPilotService.lastLevelEmitMs = now;
+      const rms: number = VoiceCoPilotService.computePcm16Rms(chunk);
+      const elapsedMs: number = Math.max(0, now - VoiceCoPilotService.recordStartMs);
+      try {
+        cb(rms, elapsedMs);
+      } catch (_cbErr) {
+        // Ignore callback exceptions so audio capture remains stable.
       }
-      const initParams: speechRecognizer.CreateEngineParams = {
-        language: language,
-        online: 1,
-        extraParams: extraParams
-      };
-      const engine: speechRecognizer.SpeechRecognitionEngine =
-        await speechRecognizer.createEngine(initParams);
-      p2Info(TAG, `CoreSpeechKit ASR engine initialized (${language})`);
-      return engine;
+    }
+  }
+
+  private static computePcm16Rms(pcmChunk: Uint8Array): number {
+    const sampleCount: number = Math.floor(pcmChunk.byteLength / CAPTURE_BYTES_PER_SAMPLE);
+    if (sampleCount === 0) {
+      return 0;
+    }
+    const view: DataView = new DataView(pcmChunk.buffer, pcmChunk.byteOffset, pcmChunk.byteLength);
+    let sumSq: number = 0;
+    for (let i: number = 0; i < sampleCount; i++) {
+      const sample: number = view.getInt16(i * CAPTURE_BYTES_PER_SAMPLE, true) / 32768.0;
+      sumSq += sample * sample;
+    }
+    const rms: number = Math.sqrt(sumSq / sampleCount);
+    return rms > 1 ? 1 : rms;
+  }
+
+  private static async createCapturerWithFallback(): Promise<audio.AudioCapturer | null> {
+    const micCapturer: audio.AudioCapturer | null =
+      await VoiceCoPilotService.tryCreateCapturer(audio.SourceType.SOURCE_TYPE_MIC);
+    if (micCapturer !== null) {
+      return micCapturer;
+    }
+    return VoiceCoPilotService.tryCreateCapturer(audio.SourceType.SOURCE_TYPE_VOICE_RECOGNITION);
+  }
+
+  private static async tryCreateCapturer(source: audio.SourceType): Promise<audio.AudioCapturer | null> {
+    const streamInfo: audio.AudioStreamInfo = {
+      samplingRate: audio.AudioSamplingRate.SAMPLE_RATE_16000,
+      channels: audio.AudioChannel.CHANNEL_1,
+      sampleFormat: audio.AudioSampleFormat.SAMPLE_FORMAT_S16LE,
+      encodingType: audio.AudioEncodingType.ENCODING_TYPE_RAW
+    };
+    const capturerInfo: audio.AudioCapturerInfo = {
+      source: source,
+      capturerFlags: 0
+    };
+    const options: audio.AudioCapturerOptions = {
+      streamInfo: streamInfo,
+      capturerInfo: capturerInfo
+    };
+    try {
+      const capturer: audio.AudioCapturer = await audio.createAudioCapturer(options);
+      p2Info(TAG, `AudioKit AudioCapturer created (source=${source})`);
+      return capturer;
     } catch (err) {
       const bizErr: BusinessError = err as BusinessError;
-      p2Warn(TAG, `speechRecognizer.createEngine(${language}) failed: code=${bizErr.code} msg=${bizErr.message}`);
+      p2Warn(TAG, `audio.createAudioCapturer(source=${source}) failed: code=${bizErr.code} msg=${bizErr.message}`);
       return null;
+    }
+  }
+
+  private static async releaseCapturerQuietly(
+    capturer: audio.AudioCapturer,
+    shouldStop: boolean
+  ): Promise<void> {
+    try {
+      try {
+        capturer.off('readData');
+      } catch (_offErr) {
+        // Ignore if listener was not registered.
+      }
+      if (shouldStop) {
+        try {
+          await capturer.stop();
+        } catch (stopErr) {
+          const bizErr: BusinessError = stopErr as BusinessError;
+          p2Warn(TAG, `AudioCapturer stop warning: code=${bizErr.code} msg=${bizErr.message}`);
+        }
+      }
+    } finally {
+      try {
+        await capturer.release();
+      } catch (relErr) {
+        const bizErr: BusinessError = relErr as BusinessError;
+        p2Warn(TAG, `AudioCapturer release warning: code=${bizErr.code} msg=${bizErr.message}`);
+      }
     }
   }
 

@@ -1,5 +1,20 @@
 import { http } from '@kit.NetworkKit';
-import { ApiError, CancelRequest, CarSearchRequest, CarSearchResponse, HealthResponse, ConfirmRequest, CopilotRequest, HealRequest, SenseRequest, TripState } from './Types';
+import {
+  ApiError,
+  CancelRequest,
+  CarSearchRequest,
+  CarSearchResponse,
+  ConfirmRequest,
+  CopilotRequest,
+  CopilotVoiceRequest,
+  CopilotVoiceResponse,
+  HealRequest,
+  HealthResponse,
+  SenseRequest,
+  TranscribeRequest,
+  TranscribeResponse,
+  TripState
+} from './Types';
 
 const TIMEOUT_MS = 45000;
 
@@ -74,6 +89,37 @@ export class TripApi {
   // POST /v1/copilot (voice/text command, swap, add/remove addon, protection, or mileage)
   copilot(body: CopilotRequest): Promise<TripState> {
     return this.call(http.RequestMethod.POST, '/v1/copilot', JSON.stringify(body));
+  }
+
+  // POST /v1/copilot/voice (raw WAV audio base64 and/or text -> transcript, reply, actions, TripState)
+  async copilotVoice(body: CopilotVoiceRequest): Promise<CopilotVoiceResponse> {
+    const text: string = await this.raw(http.RequestMethod.POST, '/v1/copilot/voice', JSON.stringify(body));
+    const parsed: CopilotVoiceResponse = JSON.parse(text) as CopilotVoiceResponse;
+    if (!parsed || !parsed.trip || typeof parsed.trip.session_id !== 'string' || parsed.trip.session_id.length === 0) {
+      throw new TripApiError(502, 'Invalid copilot voice response: missing trip state');
+    }
+    const actions: string[] = Array.isArray(parsed.actions) ? parsed.actions : [];
+    const result: CopilotVoiceResponse = {
+      transcript: typeof parsed.transcript === 'string' ? parsed.transcript : '',
+      reply: typeof parsed.reply === 'string' ? parsed.reply : '',
+      actions: actions,
+      trip: parsed.trip
+    };
+    return result;
+  }
+
+  // POST /v1/transcribe (standalone audio base64 -> transcript)
+  async transcribe(audioB64: string, audioFormat: string = 'wav'): Promise<string> {
+    const body: TranscribeRequest = {
+      audio_b64: audioB64,
+      audio_format: audioFormat
+    };
+    const text: string = await this.raw(http.RequestMethod.POST, '/v1/transcribe', JSON.stringify(body));
+    const parsed: TranscribeResponse = JSON.parse(text) as TranscribeResponse;
+    if (!parsed || typeof parsed.transcript !== 'string') {
+      throw new TripApiError(502, 'Invalid transcribe response: missing transcript');
+    }
+    return parsed.transcript;
   }
 
   // POST /v1/copilot with swap_offer_id (widget "Swap" action)

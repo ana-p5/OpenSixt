@@ -5,8 +5,17 @@
 import { common } from '@kit.AbilityKit';
 import { BackendConfig } from '../common/BackendConfig';
 import { TripApi } from '../common/TripApi';
-import { ConfigOption, CopilotRequest, HealRequest, PhotoInput, TripState } from '../common/Types';
+import {
+  ConfigOption,
+  CopilotRequest,
+  CopilotVoiceRequest,
+  CopilotVoiceResponse,
+  HealRequest,
+  PhotoInput,
+  TripState
+} from '../common/Types';
 import { CarBrowseSheet } from '../components/CarBrowseSheet';
+import { CopilotChatTurn, CopilotSheet } from '../components/CopilotSheet';
 import { addonSymbol, mileageSymbol, protectionSymbol } from '../components/OptionIcons';
 import { ProfileSwitcherSection, demoPhotoResource } from '../components/ProfileSwitcherSection';
 import {
@@ -29,7 +38,6 @@ import {
   COLOR_TEXT_SECONDARY,
   CONTROL_HEIGHT,
   CTA_HEIGHT,
-  RADIUS_SHEET,
   SPACE_GUTTER,
   TOP_BAR_HEIGHT,
   TYPE_BODY,
@@ -63,7 +71,7 @@ import {
   TripProfileService
 } from '../services/TripProfiles';
 import { TripWatchConfig, TripWatchService, WatchCheckReport } from '../services/TripWatchService';
-import { VoiceCoPilotService } from '../services/VoiceCoPilotService';
+import { RecordedAudio, VoiceCoPilotService } from '../services/VoiceCoPilotService';
 import { LiveViewService } from '../widgets/LiveViewService';
 import { SEARCH_ERROR, SEARCH_FOUND, SEARCH_RUNNING, TripSessionStore, WidgetController } from '../widgets/WidgetController';
 import { KEY_WIDGET_SEQ, KEY_WIDGET_SESSION } from '../widgets/WidgetLaunch';
@@ -71,17 +79,6 @@ import { WidgetUpdater } from '../widgets/WidgetUpdater';
 
 const TAG: string = 'SixtHome';
 const MAX_PHOTOS: number = 5;
-
-function isConfirmVoiceCommand(transcript: string): boolean {
-  const low: string = transcript.trim().toLowerCase();
-  return low === 'lock it in' ||
-    low === 'book it' ||
-    low === 'book now' ||
-    low === 'confirm' ||
-    low === 'confirm booking' ||
-    low.includes('lock it in') ||
-    low.includes('book this car');
-}
 
 function emptyCopilotRequest(sessionId: string): CopilotRequest {
   return {
@@ -142,12 +139,16 @@ struct SixtHomePage {
   @State carImageFailed: boolean = false;
   @State lastCarImageUrl: string = '';
 
-  // Voice ASR / TTS state
-  @State listening: boolean = false;
-  @State partialTranscript: string = '';
+  // Conversational Voice + Text Copilot state
   @State autoTts: boolean = true;
-  @State showVoiceFallbackSheet: boolean = false;
-  @State voiceFallbackDraft: string = '';
+  @State showCopilot: boolean = false;
+  @State copilotTurns: CopilotChatTurn[] = [];
+  @State copilotRecording: boolean = false;
+  @State copilotThinking: boolean = false;
+  @State copilotMicLevel: number = 0;
+  @State copilotRecordingMs: number = 0;
+  @State copilotStatusNote: string = '';
+  @State copilotVoiceMuted: boolean = false;
 
   // Booked state (simulated key + 2-step cancel)
   @State keyLocked: boolean = true;
@@ -172,6 +173,7 @@ struct SixtHomePage {
   @State menuNote: string = '';
 
   private lastHandledLaunchSeq: number = -1;
+  private copilotTurnSeq: number = 0;
   // The app's own "Get my car" is running (the shared state then follows this screen).
   private planning: boolean = false;
   // This screen is mirroring a search the One Tap widget started (polls the shared state).
@@ -203,6 +205,10 @@ struct SixtHomePage {
       this.inspectedPhoto = null;
       return true;
     }
+    if (this.showCopilot) {
+      this.closeCopilot();
+      return true;
+    }
     if (this.showFleetBrowse) {
       this.showFleetBrowse = false;
       return true;
@@ -215,17 +221,19 @@ struct SixtHomePage {
       this.showOptions = false;
       return true;
     }
-    if (this.showVoiceFallbackSheet) {
-      this.showVoiceFallbackSheet = false;
-      return true;
-    }
     return false;
   }
 
   aboutToDisappear(): void {
     this.stopSharedPoll();
-    VoiceCoPilotService.stopListening();
-    VoiceCoPilotService.stopSpeaking();
+    this.copilotRecording = false;
+    this.copilotMicLevel = 0;
+    this.copilotRecordingMs = 0;
+    this.showCopilot = false;
+    this.copilotTurns = [];
+    VoiceCoPilotService.shutdown().catch((err: Error) => {
+      p2Warn(TAG, `VoiceCoPilotService shutdown warning: ${err.message}`);
+    });
     ShareService.unregisterKnockShare();
     TripWatchService.stopForegroundTimer();
   }
@@ -278,6 +286,7 @@ struct SixtHomePage {
     if (this.activeTrip !== null) {
       this.activeTrip = null;
       this.showOptions = false;
+      this.resetCopilotState();
       this.cancelArmed = false;
       this.cancelFeePreview = '';
     }
@@ -306,6 +315,7 @@ struct SixtHomePage {
   private clearSharedTrip(): void {
     this.activeTrip = null;
     this.showOptions = false;
+    this.resetCopilotState();
     this.cancelFeePreview = '';
     this.cancelArmed = false;
     this.keyLocked = true;
@@ -361,6 +371,11 @@ struct SixtHomePage {
   }
 
   private async applyTrip(trip: TripState, pushSurfaces: boolean, speakReply: boolean): Promise<void> {
+    const prevSessionId: string = this.activeTrip !== null ? this.activeTrip.session_id : '';
+    if (prevSessionId.length > 0 && prevSessionId !== trip.session_id) {
+      this.copilotTurns = [];
+      this.copilotStatusNote = '';
+    }
     const url: string = trip.vehicle.image_url;
     if (url !== this.lastCarImageUrl) {
       this.lastCarImageUrl = url;
@@ -393,8 +408,10 @@ struct SixtHomePage {
     // Simulated key shared with the widget (a new trip starts locked).
     this.keyLocked = WidgetController.isKeyLocked(this.ctx());
 
-    if (speakReply && this.autoTts && trip.spoken_reply.length > 0) {
-      VoiceCoPilotService.speak(trip.spoken_reply);
+    if (speakReply && this.autoTts && !this.copilotVoiceMuted && trip.spoken_reply.length > 0) {
+      VoiceCoPilotService.speak(trip.spoken_reply).catch((err: Error) => {
+        p2Warn(TAG, `TTS speak warning: ${err.message}`);
+      });
     }
   }
 
@@ -599,51 +616,193 @@ struct SixtHomePage {
     }
   }
 
-  private async handleVoiceInput(transcript: string): Promise<void> {
-    const clean: string = transcript.trim();
-    if (clean.length === 0 || this.activeTrip === null) {
-      return;
-    }
-    if (isConfirmVoiceCommand(clean) && this.activeTrip.status === 'staged') {
-      await this.bookNow();
-      return;
-    }
-    const req: CopilotRequest = emptyCopilotRequest(this.activeTrip.session_id);
-    req.message = clean;
-    await this.runCopilotRequest(req);
+  private resetCopilotState(): void {
+    this.cancelCopilotRecording();
+    this.showCopilot = false;
+    this.copilotTurns = [];
+    this.copilotThinking = false;
+    this.copilotStatusNote = '';
   }
 
-  private async toggleVoiceMic(): Promise<void> {
-    if (this.busy || this.activeTrip === null) {
+  private openCopilot(): void {
+    if (this.busy || this.activeTrip === null || this.activeTrip.status === 'cancelled') {
       return;
     }
-    if (this.listening) {
-      VoiceCoPilotService.stopListening();
-      this.listening = false;
+    this.copilotStatusNote = '';
+    this.showCopilot = true;
+  }
+
+  private closeCopilot(): void {
+    this.cancelCopilotRecording();
+    this.showCopilot = false;
+  }
+
+  private cancelCopilotRecording(): void {
+    this.copilotRecording = false;
+    this.copilotMicLevel = 0;
+    this.copilotRecordingMs = 0;
+    if (VoiceCoPilotService.isRecording()) {
+      VoiceCoPilotService.cancelRecording().catch((err: Error) => {
+        p2Warn(TAG, `cancelRecording warning: ${err.message}`);
+      });
+    }
+  }
+
+  private copilotSubtitle(trip: TripState): string {
+    const station: string = trip.pickup_station.trim();
+    const total: string = this.totalLabel();
+    if (station.length > 0 && total.length > 0) {
+      return `${station} · ${total}`;
+    }
+    return station.length > 0 ? station : total;
+  }
+
+  private async toggleCopilotRecording(): Promise<void> {
+    if (this.copilotThinking || this.activeTrip === null) {
       return;
     }
-    this.partialTranscript = '';
-    this.quietNote = '';
-    const started: boolean = await VoiceCoPilotService.startListening(
-      this.ctx(),
-      (partial: string) => {
-        this.partialTranscript = partial;
-      },
-      (finalText: string) => {
-        this.listening = false;
-        this.partialTranscript = '';
-        this.handleVoiceInput(finalText);
-      },
-      (_errMsg: string) => {
-        this.listening = false;
-        this.partialTranscript = '';
-        // Graceful fallback on emulator / denied mic: compact 1-line prompt modal.
-        this.voiceFallbackDraft = '';
-        this.showVoiceFallbackSheet = true;
+    if (!this.copilotRecording) {
+      this.copilotStatusNote = '';
+      this.copilotMicLevel = 0;
+      this.copilotRecordingMs = 0;
+      const started: boolean = await VoiceCoPilotService.startRecording(
+        this.ctx(),
+        (rms: number, elapsedMs: number): void => {
+          this.copilotMicLevel = rms;
+          this.copilotRecordingMs = elapsedMs;
+        }
+      );
+      if (started) {
+        this.copilotRecording = true;
+      } else {
+        const status: string = VoiceCoPilotService.lastStatus();
+        this.copilotStatusNote = status.length > 0
+          ? status
+          : 'Microphone unavailable — type your request below';
       }
-    );
-    if (started) {
-      this.listening = true;
+      return;
+    }
+
+    this.copilotRecording = false;
+    this.copilotMicLevel = 0;
+    this.copilotRecordingMs = 0;
+    const recorded: RecordedAudio | null = await VoiceCoPilotService.stopRecording();
+    if (recorded === null) {
+      const status: string = VoiceCoPilotService.lastStatus();
+      this.copilotStatusNote = status.length > 0
+        ? status
+        : 'No audio captured — try speaking again or type below';
+      return;
+    }
+
+    const client: TripApi | null = this.api();
+    if (client === null) {
+      this.copilotStatusNote = 'Backend URL not set (open ⋯)';
+      return;
+    }
+    const sessionId: string = this.activeTrip.session_id;
+    this.copilotThinking = true;
+    this.copilotStatusNote = '';
+    try {
+      const body: CopilotVoiceRequest = {
+        session_id: sessionId,
+        audio_b64: recorded.wavBase64,
+        audio_format: 'wav',
+        message: ''
+      };
+      const res: CopilotVoiceResponse = await client.copilotVoice(body);
+      await this.handleCopilotVoiceResponse(res, true, '');
+    } catch (err) {
+      this.copilotStatusNote = (err as Error).message;
+      p2Warn(TAG, `copilotVoice audio failed: ${this.copilotStatusNote}`);
+    } finally {
+      this.copilotThinking = false;
+    }
+  }
+
+  private async sendCopilotText(rawText: string): Promise<void> {
+    const clean: string = rawText.trim();
+    if (clean.length === 0 || this.copilotThinking || this.activeTrip === null) {
+      return;
+    }
+    if (this.copilotRecording) {
+      this.cancelCopilotRecording();
+    }
+    const client: TripApi | null = this.api();
+    if (client === null) {
+      this.copilotStatusNote = 'Backend URL not set (open ⋯)';
+      return;
+    }
+    const sessionId: string = this.activeTrip.session_id;
+    this.copilotThinking = true;
+    this.copilotStatusNote = '';
+    try {
+      const body: CopilotVoiceRequest = {
+        session_id: sessionId,
+        audio_b64: '',
+        audio_format: 'wav',
+        message: clean
+      };
+      const res: CopilotVoiceResponse = await client.copilotVoice(body);
+      await this.handleCopilotVoiceResponse(res, false, clean);
+    } catch (err) {
+      this.copilotStatusNote = (err as Error).message;
+      p2Warn(TAG, `copilotVoice text failed: ${this.copilotStatusNote}`);
+    } finally {
+      this.copilotThinking = false;
+    }
+  }
+
+  private async handleCopilotVoiceResponse(
+    res: CopilotVoiceResponse,
+    viaVoice: boolean,
+    fallbackUserText: string
+  ): Promise<void> {
+    const prevStatus: string = this.activeTrip !== null ? this.activeTrip.status : '';
+    const appended: CopilotChatTurn[] = [];
+    const userText: string = res.transcript.trim().length > 0
+      ? res.transcript.trim()
+      : fallbackUserText.trim();
+    if (userText.length > 0) {
+      this.copilotTurnSeq += 1;
+      appended.push(new CopilotChatTurn(`turn-${this.copilotTurnSeq}-u`, 'user', userText, [], viaVoice));
+    }
+    const assistantText: string = res.reply.trim().length > 0
+      ? res.reply.trim()
+      : res.trip.spoken_reply.trim();
+    const actionsList: string[] = res.actions !== null && res.actions !== undefined
+      ? res.actions.slice(0)
+      : [];
+    if (assistantText.length > 0 || actionsList.length > 0) {
+      this.copilotTurnSeq += 1;
+      appended.push(new CopilotChatTurn(`turn-${this.copilotTurnSeq}-a`, 'assistant', assistantText, actionsList, false));
+    }
+    if (appended.length > 0) {
+      this.copilotTurns = this.copilotTurns.concat(appended);
+    }
+
+    if (res.trip.status === 'cancelled') {
+      await LiveViewService.stopLiveView(this.ctx());
+      await this.applyTrip(res.trip, true, false);
+      this.resetCopilotState();
+      this.activeTrip = null;
+      this.quietNote = 'Booking cancelled';
+    } else if (prevStatus === 'staged' && res.trip.status === 'confirmed') {
+      if (res.trip.calendar_writeback.title.length > 0) {
+        CalendarService.writeRentalEvent(res.trip.calendar_writeback, this.ctx()).catch((err: Error) => {
+          p2Warn(TAG, `Calendar writeback warning: ${err.message}`);
+        });
+      }
+      await this.applyTrip(res.trip, true, false);
+      p2Info(TAG, `copilot booked reservation=${res.trip.reservation_id}`);
+    } else {
+      await this.applyTrip(res.trip, true, false);
+    }
+
+    if (!this.copilotVoiceMuted && res.trip.spoken_reply.length > 0) {
+      VoiceCoPilotService.speak(res.trip.spoken_reply).catch((err: Error) => {
+        p2Warn(TAG, `TTS speak warning: ${err.message}`);
+      });
     }
   }
 
@@ -688,6 +847,7 @@ struct SixtHomePage {
         this.cancelFeePreview = '';
         await LiveViewService.stopLiveView(this.ctx());
         await this.applyTrip(res, true, false);
+        this.resetCopilotState();
         this.activeTrip = null;
         this.quietNote = 'Booking cancelled';
       }
@@ -874,16 +1034,43 @@ struct SixtHomePage {
       .height('100%')
       .padding({ top: 8 })
 
-      if (this.showVoiceFallbackSheet) {
-        this.voiceFallbackOverlay()
-      }
-
       if (this.showOptions && this.activeTrip !== null && this.activeTrip.status !== 'cancelled') {
         this.tripOptionsOverlay()
       }
 
       if (this.showMenu) {
         this.overflowMenuOverlay()
+      }
+
+      if (this.showCopilot && this.activeTrip !== null && this.activeTrip.status !== 'cancelled') {
+        CopilotSheet({
+          tripTitle: this.activeTrip.vehicle.title,
+          tripSubtitle: this.copilotSubtitle(this.activeTrip),
+          tripStatus: this.activeTrip.status,
+          turns: this.copilotTurns,
+          recording: this.copilotRecording,
+          thinking: this.copilotThinking,
+          micLevel: this.copilotMicLevel,
+          recordingMs: this.copilotRecordingMs,
+          statusNote: this.copilotStatusNote,
+          voiceMuted: this.copilotVoiceMuted,
+          onToggleRecord: (): void => {
+            this.toggleCopilotRecording();
+          },
+          onCancelRecord: (): void => {
+            this.cancelCopilotRecording();
+          },
+          onSendText: (text: string): void => {
+            this.sendCopilotText(text);
+          },
+          onToggleMute: (): void => {
+            this.copilotVoiceMuted = !this.copilotVoiceMuted;
+            this.autoTts = !this.copilotVoiceMuted;
+          },
+          onClose: (): void => {
+            this.closeCopilot();
+          }
+        })
       }
 
       if (this.inspectedPhoto !== null) {
@@ -1305,10 +1492,36 @@ struct SixtHomePage {
     }
   }
 
-  // State 2 — Staged (One-Click Booking + Single Voice Mic)
+  // Quiet secondary pill to open the conversational Voice + Text Copilot overlay.
+  @Builder
+  askSixtButton() {
+    Button({ type: ButtonType.Capsule }) {
+      Row({ space: 8 }) {
+        SymbolGlyph($r('sys.symbol.mic'))
+          .fontSize(15)
+          .fontColor([COLOR_ORANGE])
+        Text('Ask SIXT')
+          .fontSize(TYPE_SUB)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(COLOR_TEXT_PRIMARY)
+      }
+      .alignItems(VerticalAlign.Center)
+    }
+    .height(42)
+    .padding({ left: 20, right: 20 })
+    .backgroundColor(COLOR_ELEVATED)
+    .border({ width: 1, color: COLOR_HAIRLINE })
+    .enabled(!this.busy)
+    .opacity(this.busy ? 0.5 : 1)
+    .onClick((): void => {
+      this.openCopilot();
+    })
+  }
+
+  // State 2 — Staged (One-Click Booking + Quiet Ask SIXT Copilot Pill)
   @Builder
   stagedStage() {
-    Column({ space: 16 }) {
+    Column({ space: 12 }) {
       this.carCard()
       Text('More options on sixt.com')
         .fontSize(TYPE_SUB)
@@ -1323,7 +1536,7 @@ struct SixtHomePage {
         .onClick(() => {
           this.bookNow();
         })
-      // Voice "Ask SIXT" is paused for now; status notes (errors, swaps) still show here.
+      this.askSixtButton()
       if (this.quietNote.length > 0) {
         Text(this.quietNote)
           .fontSize(TYPE_CAPTION + 1)
@@ -1338,10 +1551,10 @@ struct SixtHomePage {
     .alignItems(HorizontalAlign.Center)
   }
 
-  // State 3 — Booked (Drive Away / Digital Key)
+  // State 3 — Booked (Drive Away / Digital Key + Quiet Ask SIXT Copilot Pill)
   @Builder
   bookedStage() {
-    Column({ space: 16 }) {
+    Column({ space: 12 }) {
       this.carCard()
       Button(this.keyLocked ? 'Unlock' : 'Lock', { type: ButtonType.Capsule })
         .ctaStyle(this.keyLocked)
@@ -1349,6 +1562,7 @@ struct SixtHomePage {
         .onClick(() => {
           this.toggleKeyLock();
         })
+      this.askSixtButton()
       Row({ space: 16 }) {
         Text('Share key')
           .fontSize(TYPE_CAPTION + 1)
@@ -1374,65 +1588,6 @@ struct SixtHomePage {
     .layoutWeight(1)
     .padding({ left: SPACE_GUTTER, right: SPACE_GUTTER, top: 8, bottom: 20 })
     .alignItems(HorizontalAlign.Center)
-  }
-
-  // ---- Compact Voice Fallback Prompt (only when ASR unavailable on emulator) ----
-
-  @Builder
-  voiceFallbackOverlay() {
-    Column() {
-      Blank()
-      Column({ space: 12 }) {
-        Row() {
-          Text('Ask SIXT')
-            .fontSize(16)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(COLOR_TEXT_PRIMARY)
-          Blank()
-          Text('Close')
-            .fontSize(13)
-            .fontColor(COLOR_MUTED)
-            .onClick(() => {
-              this.showVoiceFallbackSheet = false;
-            })
-        }
-        .width('100%')
-
-        Row({ space: 8 }) {
-          TextInput({ text: this.voiceFallbackDraft, placeholder: 'e.g. Upgrade car, add ski rack, lock it in' })
-            .layoutWeight(1)
-            .height(CONTROL_HEIGHT)
-            .fontSize(14)
-            .fontColor(COLOR_TEXT_PRIMARY)
-            .placeholderColor(COLOR_MUTED)
-            .backgroundColor(COLOR_ELEVATED)
-            .onChange((val: string) => {
-              this.voiceFallbackDraft = val;
-            })
-          Button('Send', { type: ButtonType.Capsule })
-            .height(CONTROL_HEIGHT)
-            .fontColor(COLOR_TEXT_PRIMARY)
-            .backgroundColor(COLOR_ORANGE)
-            .onClick(() => {
-              const msg: string = this.voiceFallbackDraft.trim();
-              this.showVoiceFallbackSheet = false;
-              this.voiceFallbackDraft = '';
-              if (msg.length > 0) {
-                this.handleVoiceInput(msg);
-              }
-            })
-        }
-        .width('100%')
-      }
-      .width('100%')
-      .padding(SPACE_GUTTER)
-      .backgroundColor(COLOR_CARD)
-      .borderRadius({ topLeft: RADIUS_SHEET, topRight: RADIUS_SHEET })
-      .border({ width: { top: 1 }, color: COLOR_HAIRLINE })
-    }
-    .width('100%')
-    .height('100%')
-    .backgroundColor('#AA000000')
   }
 
   // ---- Secondary Overflow Sheet (⋯) ----
@@ -1835,6 +1990,7 @@ struct SixtHomePage {
                 .selectedColor(COLOR_ORANGE)
                 .onChange((isOn: boolean) => {
                   this.autoTts = isOn;
+                  this.copilotVoiceMuted = !isOn;
                 })
             }
             .width('100%')

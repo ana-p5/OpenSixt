@@ -262,3 +262,26 @@ export interface HealthResponse {
 export interface ApiError {
   error: string;
 }
+
+export interface CopilotVoiceRequest {
+  session_id: string;
+  audio_b64: string;
+  audio_format: string;
+  message: string;
+}
+
+export interface CopilotVoiceResponse {
+  transcript: string;
+  reply: string;
+  actions: string[];
+  trip: TripState;
+}
+
+export interface TranscribeRequest {
+  audio_b64: string;
+  audio_format: string;
+}
+
+export interface TranscribeResponse {
+  transcript: string;
+}

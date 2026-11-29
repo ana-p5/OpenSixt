@@ -22,6 +22,7 @@ import { isOtherDemo, tripHits } from '../main/ets/services/MediaVisionService';
 import { isClutterEvent, PrivacyFirewall } from '../main/ets/services/PrivacyFirewall';
 import { ProfilePhoto, TripProfile, TripProfileService } from '../main/ets/services/TripProfiles';
 import { extractFlightCode, TripWatchConfig, TripWatchService } from '../main/ets/services/TripWatchService';
+import { encodePcm16ToWav, RecordedAudio } from '../main/ets/services/VoiceCoPilotService';
 import { WidgetController, WidgetView } from '../main/ets/widgets/WidgetController';
 
 // Local Hypium unit tests (entry/src/test/LocalUnit.test.ets).
@@ -635,6 +636,69 @@ export default function localUnitTest(): void {
       expect(detectImageExtension(jpegBytes)).assertEqual('jpg');
       expect(detectImageExtension(pngBytes)).assertEqual('png');
       expect(detectImageExtension(emptyBytes)).assertEqual('png');
+    });
+  });
+
+  describe('VoiceCoPilotService.encodePcm16ToWav', () => {
+    it('writes a valid 44-byte RIFF/WAVE header for 16kHz mono PCM16 with exact payload bytes', 0, () => {
+      const pcm: Uint8Array = new Uint8Array([0x00, 0x00, 0xFF, 0x7F, 0x00, 0x80, 0x34, 0x12]);
+      const wav: Uint8Array = encodePcm16ToWav(pcm, 16000, 1);
+
+      expect(wav.byteLength).assertEqual(44 + pcm.byteLength);
+
+      const view: DataView = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+      const readAscii = (offset: number, length: number): string => {
+        let out: string = '';
+        for (let i: number = 0; i < length; i++) {
+          out += String.fromCharCode(view.getUint8(offset + i));
+        }
+        return out;
+      };
+
+      // RIFF header
+      expect(readAscii(0, 4)).assertEqual('RIFF');
+      expect(view.getUint32(4, true)).assertEqual(36 + pcm.byteLength);
+      expect(readAscii(8, 4)).assertEqual('WAVE');
+
+      // fmt sub-chunk
+      expect(readAscii(12, 4)).assertEqual('fmt ');
+      expect(view.getUint32(16, true)).assertEqual(16);
+      expect(view.getUint16(20, true)).assertEqual(1); // PCM format
+      expect(view.getUint16(22, true)).assertEqual(1); // channels
+      expect(view.getUint32(24, true)).assertEqual(16000); // sample rate
+      expect(view.getUint32(28, true)).assertEqual(32000); // byte rate = 16000 * 1 * 2
+      expect(view.getUint16(32, true)).assertEqual(2); // block align = 1 * 2
+      expect(view.getUint16(34, true)).assertEqual(16); // bits per sample
+
+      // data sub-chunk
+      expect(readAscii(36, 4)).assertEqual('data');
+      expect(view.getUint32(40, true)).assertEqual(pcm.byteLength);
+
+      // Payload bytes preserved verbatim
+      for (let i: number = 0; i < pcm.byteLength; i++) {
+        expect(wav[44 + i]).assertEqual(pcm[i]);
+      }
+
+      const recorded: RecordedAudio = new RecordedAudio('UklGRg==', 500, wav.byteLength);
+      expect(recorded.wavBase64).assertEqual('UklGRg==');
+      expect(recorded.durationMs).assertEqual(500);
+      expect(recorded.byteLength).assertEqual(52);
+    });
+
+    it('handles empty PCM input cleanly with a valid 44-byte empty WAV header', 0, () => {
+      const emptyPcm: Uint8Array = new Uint8Array(0);
+      const wav: Uint8Array = encodePcm16ToWav(emptyPcm);
+
+      expect(wav.byteLength).assertEqual(44);
+      const view: DataView = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+      expect(view.getUint32(4, true)).assertEqual(36);
+      expect(view.getUint16(20, true)).assertEqual(1);
+      expect(view.getUint16(22, true)).assertEqual(1);
+      expect(view.getUint32(24, true)).assertEqual(16000);
+      expect(view.getUint32(28, true)).assertEqual(32000);
+      expect(view.getUint16(32, true)).assertEqual(2);
+      expect(view.getUint16(34, true)).assertEqual(16);
+      expect(view.getUint32(40, true)).assertEqual(0);
     });
   });
 }
