@@ -24,7 +24,8 @@ const OCR_MAX_SIDE_PX: number = 2048;
 // Words that mark a photo's text as trip-related (English + German).
 const TRIP_WORDS: RegExp = new RegExp(
   '\\b(boarding|flight|gate|seat|departure|arrival|terminal|booking|reservation|confirmation|itinerary|' +
-    'check-?in|check-?out|hotel|chalet|apartment|airbnb|guests?|ski|lift ?pass|rental|ticket|train|' +
+    'check-?in|check-?out|hotel|chalet|villa|apartment|airbnb|guests?|ski|lift ?pass|rental|ticket|train|' +
+    'cargo|moving|pick-?up|order|' +
     'flug|abflug|ankunft|buchung|reservierung|bestätigung|gäste|unterkunft)\\b', 'gi');
 const FLIGHT_NUMBER: RegExp = new RegExp('\\b[A-Z]{2}\\s?\\d{2,4}\\b', 'g');
 const NON_ALPHANUMERIC: RegExp = new RegExp('[^A-Z0-9]', 'g');
@@ -53,7 +54,7 @@ class TripPhotoText {
 
 // Test-profile screenshots (banner "DEMO DATA ... PROFILE <ID>") only count while that profile is
 // loaded, so leftovers of other profiles in the gallery do not mix into the trip.
-function isOtherDemo(text: string, activeTag: string): boolean {
+export function isOtherDemo(text: string, activeTag: string): boolean {
   const flat: string = text.toUpperCase().replace(NON_ALPHANUMERIC, '');
   if (!flat.includes('DEMODATA')) {
     return false;
@@ -62,7 +63,7 @@ function isOtherDemo(text: string, activeTag: string): boolean {
 }
 
 // Number of trip words in a photo's text; 0 means not a trip photo. Flight numbers only add weight.
-function tripHits(text: string): number {
+export function tripHits(text: string): number {
   const words: RegExpMatchArray | null = text.match(TRIP_WORDS);
   if (words === null) {
     return 0;

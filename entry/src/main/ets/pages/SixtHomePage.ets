@@ -8,6 +8,7 @@ import { TripApi } from '../common/TripApi';
 import { ConfigOption, CopilotRequest, HealRequest, PhotoInput, TripState } from '../common/Types';
 import { CarBrowseSheet } from '../components/CarBrowseSheet';
 import { addonSymbol, mileageSymbol, protectionSymbol } from '../components/OptionIcons';
+import { ProfileSwitcherSection, demoPhotoResource } from '../components/ProfileSwitcherSection';
 import {
   COLOR_BG_BOTTOM,
   COLOR_BG_MID,
@@ -59,7 +60,13 @@ import { MediaVisionService } from '../services/MediaVisionService';
 import { p2Error, p2Info, p2Warn } from '../services/P2Log';
 import { ShareService } from '../services/ShareService';
 import { TripPlanner, TripPlanResult } from '../services/TripPlanner';
-import { ProfileLoadResult, TripProfile, TripProfileService } from '../services/TripProfiles';
+import {
+  ProfileLoadResult,
+  ProfilePhoto,
+  SeedAllResult,
+  TripProfile,
+  TripProfileService
+} from '../services/TripProfiles';
 import { TripWatchConfig, TripWatchService, WatchCheckReport } from '../services/TripWatchService';
 import { VoiceCoPilotService } from '../services/VoiceCoPilotService';
 import { LiveViewService } from '../widgets/LiveViewService';
@@ -173,6 +180,10 @@ struct SixtHomePage {
   @State optionsNote: string = '';
   @State photosRead: number = 0;
   @State activeProfileId: string = ''; // loaded test profile ('' = none)
+  @State savedGalleryIds: string[] = []; // profiles whose screenshots are already saved to Gallery
+  @State profileBusy: boolean = false;
+  @State inspectedPhoto: ProfilePhoto | null = null;
+  @State inspectedProfileName: string = '';
   @State backendUrl: string = '';
   @State fastMock: boolean = true;
   @State menuNote: string = '';
@@ -190,6 +201,7 @@ struct SixtHomePage {
     this.fastMock = config.fastMock;
     this.photosRead = MediaVisionService.picked().length;
     this.activeProfileId = TripProfileService.activeId(this.ctx());
+    this.savedGalleryIds = TripProfileService.savedGalleryIds(this.ctx());
 
     const launchSession: string = AppStorage.get<string>(KEY_WIDGET_SESSION) ?? '';
     if (launchSession.length > 0 && launchSession !== 'mock-session') {
@@ -691,40 +703,76 @@ struct SixtHomePage {
 
   // Test profiles: load one trip's fictional data into the real calendar, gallery and AI memory.
   // The menu closes and the screen goes back to "Get my car", so the tester runs it like a user.
-  private async loadProfile(profile: TripProfile): Promise<void> {
-    if (this.busy) {
+  private async loadProfile(profile: TripProfile, forceSaveGallery: boolean = false): Promise<void> {
+    if (this.busy || this.profileBusy) {
       return;
     }
-    this.menuNote = `Loading ${profile.name}…`;
+    this.profileBusy = true;
+    this.menuNote = forceSaveGallery
+      ? `Saving ${profile.name} to Gallery…`
+      : `Switching to ${profile.name}…`;
     try {
-      const res: ProfileLoadResult = await TripProfileService.load(this.ctx(), profile);
+      const res: ProfileLoadResult = await TripProfileService.load(this.ctx(), profile, forceSaveGallery);
       this.activeProfileId = profile.id;
+      this.savedGalleryIds = TripProfileService.savedGalleryIds(this.ctx());
       this.photosRead = MediaVisionService.picked().length;
-      const missing: string[] = [];
-      if (!res.calendar) {
-        missing.push('no calendar');
-      }
-      if (res.photos < res.photosWanted) {
-        missing.push(`${res.photos}/${res.photosWanted} photos`);
-      }
       this.clearSharedTrip();
       this.menuNote = '';
-      this.quietNote = `Test profile: ${profile.name}${missing.length > 0 ? ` (${missing.join(', ')})` : ''}`;
+      if (res.galleryCached) {
+        this.quietNote = res.calendar
+          ? `Switched to ${profile.name} (instant · Gallery synced)`
+          : `Switched to ${profile.name} (instant · Gallery synced · no calendar)`;
+      } else {
+        const calNote: string = res.calendar ? '' : ', no calendar';
+        this.quietNote = `Loaded ${profile.name} (${res.photos}/${res.photosWanted} gallery photos saved${calNote})`;
+      }
       this.showMenu = false;
     } catch (err) {
       this.menuNote = `${profile.name} failed: ${(err as Error).message}`;
+    } finally {
+      this.profileBusy = false;
+    }
+  }
+
+  private async seedAllGalleries(): Promise<void> {
+    if (this.busy || this.profileBusy) {
+      return;
+    }
+    this.profileBusy = true;
+    this.menuNote = 'Saving all 5 profile galleries (1 system dialog)…';
+    try {
+      const res: SeedAllResult = await TripProfileService.seedAllGalleries(this.ctx());
+      this.savedGalleryIds = TripProfileService.savedGalleryIds(this.ctx());
+      if (res.savedPhotos > 0) {
+        this.menuNote =
+          `Synced ${res.savedPhotos}/${res.totalPhotos} gallery photos across ` +
+          `${res.savedProfileIds.length} profile(s) · 1-tap switch ready`;
+      } else {
+        this.menuNote = 'Gallery save cancelled — tap any profile to save on demand';
+      }
+    } catch (err) {
+      this.menuNote = `Gallery sync failed: ${(err as Error).message}`;
+    } finally {
+      this.profileBusy = false;
     }
   }
 
   private async clearProfile(): Promise<void> {
+    if (this.busy || this.profileBusy) {
+      return;
+    }
+    this.profileBusy = true;
     this.menuNote = 'Clearing test profile…';
     try {
       const removed: number = await TripProfileService.clear(this.ctx());
       this.activeProfileId = '';
+      this.savedGalleryIds = TripProfileService.savedGalleryIds(this.ctx());
       this.photosRead = MediaVisionService.picked().length;
       this.menuNote = `Test profile cleared (${removed} calendar event(s) removed; screenshots stay in Gallery)`;
     } catch (err) {
       this.menuNote = `Clearing failed: ${(err as Error).message}`;
+    } finally {
+      this.profileBusy = false;
     }
   }
 
@@ -784,6 +832,10 @@ struct SixtHomePage {
 
       if (this.showMenu) {
         this.overflowMenuOverlay()
+      }
+
+      if (this.inspectedPhoto !== null) {
+        this.photoLightboxOverlay()
       }
     }
     .width('100%')
@@ -1352,35 +1404,100 @@ struct SixtHomePage {
   }
 
   @Builder
-  profileRow(profile: TripProfile) {
-    Column({ space: 4 }) {
-      Row() {
-        Text(profile.name)
-          .fontSize(15)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(COLOR_TEXT_PRIMARY)
-        Blank()
-        if (this.activeProfileId === profile.id) {
-          Text('Loaded')
-            .fontSize(11)
-            .fontWeight(FontWeight.Bold)
+  photoLightboxOverlay() {
+    if (this.inspectedPhoto !== null) {
+      Column({ space: 14 }) {
+        Row({ space: 12 }) {
+          Column({ space: 2 }) {
+            Text(this.inspectedProfileName)
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(COLOR_TEXT_PRIMARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(this.inspectedPhoto.capturedLabel)
+              .fontSize(12)
+              .fontColor(COLOR_MUTED)
+              .maxLines(1)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          Text('Close')
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
             .fontColor(COLOR_ORANGE)
+            .padding({ left: 10, top: 8, bottom: 8 })
+            .onClick((): void => {
+              this.inspectedPhoto = null;
+            })
         }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Image(demoPhotoResource(this.inspectedPhoto.name))
+          .width('100%')
+          .layoutWeight(1)
+          .objectFit(ImageFit.Contain)
+          .borderRadius(14)
+
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            Text(this.inspectedPhoto.label)
+              .fontSize(16)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(COLOR_TEXT_PRIMARY)
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+          }
+          .width('100%')
+
+          Row({ space: 6 }) {
+            SymbolGlyph(this.inspectedPhoto.isTripClue
+              ? $r('sys.symbol.checkmark_circle_fill')
+              : $r('sys.symbol.checkmark_shield'))
+              .fontSize(14)
+              .fontColor([this.inspectedPhoto.isTripClue ? COLOR_ORANGE : COLOR_TEXT_SECONDARY])
+            Text(this.inspectedPhoto.isTripClue
+              ? 'Trip screenshot · read locally by OCR'
+              : 'Everyday gallery photo · ignored by OCR')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.inspectedPhoto.isTripClue ? COLOR_ORANGE : COLOR_TEXT_SECONDARY)
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          .backgroundColor(this.inspectedPhoto.isTripClue ? COLOR_ORANGE_DIM : COLOR_ELEVATED)
+          .borderRadius(12)
+          .border({ width: 1, color: this.inspectedPhoto.isTripClue ? COLOR_ORANGE : COLOR_HAIRLINE })
+          .alignItems(VerticalAlign.Center)
+
+          Button('Close', { type: ButtonType.Capsule })
+            .width('100%')
+            .height(CONTROL_HEIGHT)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COLOR_TEXT_PRIMARY)
+            .backgroundColor(COLOR_ELEVATED)
+            .border({ width: 1, color: COLOR_HAIRLINE })
+            .onClick((): void => {
+              this.inspectedPhoto = null;
+            })
+        }
+        .width('100%')
+        .padding(16)
+        .backgroundColor(COLOR_CARD)
+        .borderRadius(16)
+        .border({ width: 1, color: COLOR_HAIRLINE })
+        .alignItems(HorizontalAlign.Start)
       }
       .width('100%')
-      Text(profile.description)
-        .fontSize(12)
-        .fontColor(COLOR_MUTED)
-        .width('100%')
+      .height('100%')
+      .padding({ left: SPACE_GUTTER, right: SPACE_GUTTER, top: 16, bottom: 24 })
+      .backgroundColor('#EE08090C')
     }
-    .width('100%')
-    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-    .backgroundColor(COLOR_ELEVATED)
-    .borderRadius(16)
-    .border({ width: 1, color: this.activeProfileId === profile.id ? COLOR_ORANGE : COLOR_ELEVATED })
-    .onClick(() => {
-      this.loadProfile(profile);
-    })
   }
 
   // One option in the panel: icon, name, price, check mark when chosen. Tappable only before booking.
@@ -1577,20 +1694,33 @@ struct SixtHomePage {
             })
 
             // Test profiles (fictional DEMO data through the real calendar and gallery)
-            Text('Test profiles')
+            Text('Mock trip profiles')
               .fontSize(12)
               .fontColor(COLOR_MUTED)
               .width('100%')
               .textAlign(TextAlign.Center)
               .margin({ top: 6 })
-            ForEach(TripProfileService.all(), (profile: TripProfile) => {
-              this.profileRow(profile)
-            }, (profile: TripProfile) => profile.id)
-            if (this.activeProfileId.length > 0) {
-              this.menuButton('Clear test profile', false, () => {
+            ProfileSwitcherSection({
+              activeProfileId: this.activeProfileId,
+              savedGalleryIds: this.savedGalleryIds,
+              busy: this.busy || this.profileBusy,
+              onSelectProfile: (profile: TripProfile): void => {
+                this.loadProfile(profile, false);
+              },
+              onResaveActive: (profile: TripProfile): void => {
+                this.loadProfile(profile, true);
+              },
+              onSeedAll: (): void => {
+                this.seedAllGalleries();
+              },
+              onClear: (): void => {
                 this.clearProfile();
-              })
-            }
+              },
+              onInspectPhoto: (photo: ProfilePhoto, profile: TripProfile): void => {
+                this.inspectedPhoto = photo;
+                this.inspectedProfileName = profile.name;
+              }
+            })
 
             // Demo & Self-Heal triggers (only with a trip on screen)
             if (this.activeTrip !== null) {

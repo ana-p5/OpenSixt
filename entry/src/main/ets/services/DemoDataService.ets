@@ -14,11 +14,35 @@ import { CALENDAR_PERMISSIONS, PermissionService } from './PermissionService';
 
 const TAG: string = 'DemoData';
 
-// Fictional screenshots live in resources/rawfile/demo/ (each marked "DEMO DATA - NOT REAL");
+class SandboxPhotoCopy {
+  name: string;
+  uri: string;
+  extension: string;
+
+  constructor(name: string, uri: string, extension: string) {
+    this.name = name;
+    this.uri = uri;
+    this.extension = extension;
+  }
+}
+
+// Inspects magic bytes so JPEG-encoded rawfiles stored with a .png filename
+// still receive the accurate fileNameExtension for HarmonyOS MediaLibraryKit.
+export function detectImageExtension(bytes: Uint8Array): string {
+  if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xD8) {
+    return 'jpg';
+  }
+  return 'png';
+}
+
+// Fictional screenshots & camera-roll decoys live in resources/rawfile/demo/;
 // test profiles (TripProfiles.ets) say which ones to save.
 export class DemoDataService {
   // Deletes every calendar event with one of these exact titles. Returns how many were deleted.
   static async removeCalendarEvents(ctx: common.UIAbilityContext, titles: string[]): Promise<number> {
+    if (titles.length === 0) {
+      return 0;
+    }
     const granted: boolean = await PermissionService.ensurePermissions(CALENDAR_PERMISSIONS, ctx);
     if (!granted) {
       throw new Error('calendar permission denied');
@@ -49,41 +73,47 @@ export class DemoDataService {
     return deleted;
   }
 
-  // Copies the bundled demo screenshots into the app sandbox (the save dialog
-  // needs file URIs). Returns their URIs.
-  private static writeSandboxCopies(ctx: common.UIAbilityContext, names: string[]): string[] {
+  // Copies the bundled demo photos into the app sandbox (the save dialog
+  // needs file URIs) using the extension matching their actual magic bytes.
+  private static writeSandboxCopies(ctx: common.UIAbilityContext, names: string[]): SandboxPhotoCopy[] {
     const dir: string = `${ctx.filesDir}/demo`;
-    const uris: string[] = [];
+    const copies: SandboxPhotoCopy[] = [];
     try {
       if (!fileIo.accessSync(dir)) {
         fileIo.mkdirSync(dir);
       }
       for (const name of names) {
         const bytes: Uint8Array = ctx.resourceManager.getRawFileContentSync(`demo/${name}.png`);
-        const path: string = `${dir}/${name}.png`;
+        const ext: string = detectImageExtension(bytes);
+        const path: string = `${dir}/${name}.${ext}`;
         const file: fileIo.File =
           fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
         fileIo.writeSync(file.fd, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
         fileIo.closeSync(file);
-        uris.push(fileUri.getUriFromPath(path));
+        copies.push(new SandboxPhotoCopy(name, fileUri.getUriFromPath(path), ext));
       }
     } catch (err) {
       const e: BusinessError = err as BusinessError;
       p2Error(TAG, `preparing demo photos failed: code=${e.code} msg=${e.message}`);
       throw new Error(`could not prepare demo photos (${e.code})`);
     }
-    return uris;
+    return copies;
   }
 
-  // Shows the system "save to gallery" dialog for the demo screenshots and
+  // Shows the system "save to gallery" dialog for the demo photos and
   // writes the confirmed ones. Returns how many photos were saved.
   static async savePhotosToGallery(ctx: common.UIAbilityContext, names: string[]): Promise<number> {
-    const srcUris: string[] = DemoDataService.writeSandboxCopies(ctx, names);
+    if (names.length === 0) {
+      return 0;
+    }
+    const copies: SandboxPhotoCopy[] = DemoDataService.writeSandboxCopies(ctx, names);
+    const srcUris: string[] = [];
     const configs: photoAccessHelper.PhotoCreationConfig[] = [];
-    for (const name of names) {
+    for (const copy of copies) {
+      srcUris.push(copy.uri);
       configs.push({
-        title: name,
-        fileNameExtension: 'png',
+        title: copy.name,
+        fileNameExtension: copy.extension,
         photoType: photoAccessHelper.PhotoType.IMAGE,
         subtype: photoAccessHelper.PhotoSubtype.DEFAULT
       });

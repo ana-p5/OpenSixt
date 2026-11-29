@@ -121,7 +121,7 @@ SIXT                                     ⋯
 Tapping `⋯` opens a clean modal/drawer completely separated from the booking surface:
 1. **Context inputs:** Add trip photos (local OCR).
 2. **Fleet Browse:** Optional `POST /v1/cars/search` browser.
-3. **Test profiles:** five fictional trips (Ski weekend, Lake Como getaway, IKEA move, Family holiday, Business trip Berlin), each with a one-line description. Tapping one loads its calendar event, gallery screenshots, shared booking and AI memories (replacing the previous profile), closes the sheet and returns to **Get my car**; **Clear test profile** removes it again.
+3. **Mock trip profiles (`ProfileSwitcherSection`):** five fictional trips (Ski weekend, Lake Como getaway, IKEA move, Family holiday, Business trip Berlin) with a 1-tap horizontal quick-switch pill strip, visual camera-roll preview grid (mixing realistic travel screenshots with everyday decoy photos, plus full-screen tap-to-inspect lightbox), and everyday calendar clutter events to demonstrate `PrivacyFirewall` filtering. Gallery saves are smart-cached in preferences (with **Seed all 5 galleries** in one dialog and **Re-save to Gallery**) so switching profiles updates the real calendar, AI memories, and active gallery filter in 1 tap without repeating the system save dialog; **Clear profile** removes the active profile again.
 4. **Demo & Watchdog** (only with a trip on screen): trigger simulated Flight Delay / Weather Self-Heal, Start over.
 5. **Settings & Dev Tools:** Backend URL, `fast_mock` switch, links to `DevServicesPage` and `SurfacesTestPanel`.
 

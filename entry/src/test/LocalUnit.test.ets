@@ -14,8 +14,11 @@ import {
   WidgetCardData,
   WorldContext
 } from '../main/ets/common/Types';
+import { detectImageExtension } from '../main/ets/services/DemoDataService';
 import { LocalNeedsService, NEEDS_SOURCE_RULES, TripNeeds } from '../main/ets/services/LocalNeedsService';
+import { isOtherDemo, tripHits } from '../main/ets/services/MediaVisionService';
 import { PrivacyFirewall } from '../main/ets/services/PrivacyFirewall';
+import { ProfilePhoto, TripProfile, TripProfileService } from '../main/ets/services/TripProfiles';
 import { extractFlightCode, TripWatchConfig, TripWatchService } from '../main/ets/services/TripWatchService';
 import { WidgetController, WidgetView } from '../main/ets/widgets/WidgetController';
 
@@ -348,6 +351,120 @@ export default function localUnitTest(): void {
       expect(view.bayHint).assertEqual('');
       expect(view.upgradeHint).assertEqual('');
       expect(view.isMock).assertFalse();
+    });
+  });
+
+  describe('TripProfileService & gallery / clutter helpers', () => {
+    it('exposes all 5 profiles with byId lookup, metadata, and 22 interleaved gallery photos', 0, () => {
+      const profiles: TripProfile[] = TripProfileService.all();
+      expect(profiles.length).assertEqual(5);
+
+      const expectedIds: string[] = ['ski', 'como', 'ikea', 'family', 'berlin'];
+      const expectedShortNames: string[] = ['Ski', 'Como', 'IKEA', 'Family', 'Berlin'];
+      const expectedTripCounts: number[] = [3, 2, 2, 3, 2];
+
+      let totalPhotos: number = 0;
+      let totalTripPhotos: number = 0;
+      let totalDecoyPhotos: number = 0;
+
+      for (let idx: number = 0; idx < expectedIds.length; idx++) {
+        const found: TripProfile | null = TripProfileService.byId(expectedIds[idx]);
+        expect(found !== null).assertTrue();
+        if (found === null) {
+          continue;
+        }
+        expect(found.shortName).assertEqual(expectedShortNames[idx]);
+        expect(found.tagline.length > 0).assertTrue();
+        expect(found.tag()).assertEqual(expectedIds[idx].toUpperCase());
+        expect(found.tripPhotoCount()).assertEqual(expectedTripCounts[idx]);
+        expect(found.decoyPhotoCount()).assertEqual(2);
+        expect(found.photos.length).assertEqual(found.gallery.length);
+        expect(found.gallery.length).assertEqual(found.tripPhotoCount() + found.decoyPhotoCount());
+        expect(found.gallery[0].isTripClue).assertFalse();
+
+        for (let p: number = 0; p < found.gallery.length; p++) {
+          const item: ProfilePhoto = found.gallery[p];
+          expect(found.photos[p]).assertEqual(item.name);
+          expect(item.rawfilePath()).assertEqual(`demo/${item.name}.png`);
+          expect(item.label.length > 0).assertTrue();
+          expect(item.capturedLabel.length > 0).assertTrue();
+        }
+
+        totalPhotos += found.gallery.length;
+        totalTripPhotos += found.tripPhotoCount();
+        totalDecoyPhotos += found.decoyPhotoCount();
+      }
+
+      expect(totalPhotos).assertEqual(22);
+      expect(totalTripPhotos).assertEqual(12);
+      expect(totalDecoyPhotos).assertEqual(10);
+      expect(TripProfileService.byId('nonexistent') === null).assertTrue();
+    });
+
+    it('generates main trip + clutter events aligned with PrivacyFirewall clutter rules', 0, () => {
+      const clutterKeywords: string[] = [
+        'standup', 'daily sync', 'dentist', 'haircut', 'gym', 'workout',
+        'groceries', 'laundry', 'pay bills', 'birthday reminder', '1:1'
+      ];
+      const tripKeywords: string[] = [
+        'flight', 'airport', 'muc', 'train', 'ice', 'hotel', 'airbnb', 'chalet',
+        'ski', 'snowboard', 'trip', 'travel', 'vacation', 'weekend', 'rental',
+        'sixt', 'como', 'ikea', 'move', 'arlberg', 'anton', 'munich', 'austria', 'italy'
+      ];
+
+      const matchesClutter = (ev: CalendarEventInput): boolean => {
+        const combined: string = `${ev.title} ${ev.location}`.toLowerCase();
+        for (const tw of tripKeywords) {
+          if (combined.includes(tw)) {
+            return false;
+          }
+        }
+        for (const cw of clutterKeywords) {
+          if (combined.includes(cw)) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      const profiles: TripProfile[] = TripProfileService.all();
+      for (const profile of profiles) {
+        expect(profile.clutterEvents.length).assertEqual(2);
+        const allEvents: CalendarEventInput[] = profile.allEventsFor();
+        expect(allEvents.length).assertEqual(3);
+
+        const mainEvent: CalendarEventInput = allEvents[0];
+        expect(mainEvent.title).assertEqual(profile.eventTitle);
+        expect(mainEvent.location).assertEqual(profile.eventLocation);
+        expect(matchesClutter(mainEvent)).assertFalse();
+
+        for (let i: number = 1; i < allEvents.length; i++) {
+          const clutterEv: CalendarEventInput = allEvents[i];
+          expect(matchesClutter(clutterEv)).assertTrue();
+          expect(Date.parse(clutterEv.end_iso) > Date.parse(clutterEv.start_iso)).assertTrue();
+          expect(PrivacyFirewall.scrubPii(clutterEv.title)).assertEqual(clutterEv.title);
+        }
+      }
+    });
+
+    it('scores travel OCR text with enhanced TRIP_WORDS and detects image magic bytes', 0, () => {
+      expect(tripHits('Villa Bellagio Lake Como Italy') > 0).assertTrue();
+      expect(tripHits('IKEA Click & Collect order ready for pick-up') > 0).assertTrue();
+      expect(tripHits('Moving day cargo van Sprinter size') > 0).assertTrue();
+      expect(tripHits('')).assertEqual(0);
+      expect(tripHits('Morning cappuccino and croissant on wooden table')).assertEqual(0);
+
+      expect(isOtherDemo('DEMO DATA · PROFILE SKI', 'SKI')).assertFalse();
+      expect(isOtherDemo('DEMO DATA · PROFILE SKI', 'COMO')).assertTrue();
+      expect(isOtherDemo('DEMO DATA · PROFILE SKI', '')).assertTrue();
+      expect(isOtherDemo('Plain boarding pass text', 'SKI')).assertFalse();
+
+      const jpegBytes: Uint8Array = new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0]);
+      const pngBytes: Uint8Array = new Uint8Array([0x89, 0x50, 0x4E, 0x47]);
+      const emptyBytes: Uint8Array = new Uint8Array([]);
+      expect(detectImageExtension(jpegBytes)).assertEqual('jpg');
+      expect(detectImageExtension(pngBytes)).assertEqual('png');
+      expect(detectImageExtension(emptyBytes)).assertEqual('png');
     });
   });
 }
