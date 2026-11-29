@@ -1,12 +1,18 @@
-// SIXT One Tap 2x2 widget, whole trip from the home screen:
-// Find my car -> Searching (the app runs the same trip planner as its own button, in the
-// background without opening: WidgetPlanRunner) -> Success! [Confirm] (POST /v1/confirm)
-// -> Booked [Start ride] -> On the road [End ride] -> Ride is over -> Find my car.
-// Start/End ride are SIMULATED on the device (no backend endpoint yet). Tapping the card
-// body opens the booking screen in the app with the session_id.
+// SIXT One Tap 2x2 widget: the app's main screen in miniature, driven by the SAME shared trip
+// (WidgetController stores it; the app mirrors it when it comes back to the foreground):
+// Get my car -> SEARCHING (blinking headlights) -> car photo + price [Confirm]
+// -> Booked [Unlock] <-> [Lock] (simulated key shared with the app).
+// "Get my car" runs the app's trip planner in the background (call event, WidgetPlanRunner).
+// Tapping a found or booked card opens the app on that trip.
 
 const ONETAP_ORANGE: string = '#FF5F00';
 const ONETAP_GREEN: string = '#2E9E4F';
+const ONETAP_MUTED: string = '#9AA0A6';
+// Same page gradient as the app (Theme COLOR_BG_TOP / MID / BOTTOM).
+const ONETAP_BG: Array<[ResourceColor, number]> = [['#191C24', 0], ['#0E1015', 0.55], ['#08090C', 1]];
+// The app's angular LED headlight outline (134x60 design), scaled to the card.
+const HEADLIGHT_SCALE: number = 0.4;
+const HEADLIGHT_POINTS: number[][] = [[6, 40], [46, 13], [122, 7], [128, 21], [102, 47], [20, 53]];
 const oneTapStorage: LocalStorage = new LocalStorage();
 
 @Entry(oneTapStorage)
@@ -15,38 +21,35 @@ struct OneTapCard {
   @LocalStorageProp('searchState') searchState: string = 'idle';
   @LocalStorageProp('hasTrip') hasTrip: boolean = false;
   @LocalStorageProp('sessionId') sessionId: string = '';
+  @LocalStorageProp('status') status: string = '';
   @LocalStorageProp('carTitle') carTitle: string = '';
-  @LocalStorageProp('totalPrice') totalPrice: string = '';
+  @LocalStorageProp('priceDay') priceDay: string = '';
+  @LocalStorageProp('priceTotal') priceTotal: string = '';
   @LocalStorageProp('pickupSummary') pickupSummary: string = '';
-  @LocalStorageProp('isMock') isMock: boolean = false;
+  @LocalStorageProp('keyLocked') keyLocked: boolean = true;
   @LocalStorageProp('message') message: string = '';
   @LocalStorageProp('imgName') imgName: string = '';
-  @LocalStorageProp('agentStage') agentStage: string = '';
-  @LocalStorageProp('aiSignals') aiSignals: string = '';
-  @LocalStorageProp('status') status: string = '';
-  @LocalStorageProp('ridePhase') ridePhase: string = '';
-  @LocalStorageProp('rideLeft') rideLeft: string = '';
-  @LocalStorageProp('bayHint') bayHint: string = '';
   @LocalStorageProp('busy') busy: boolean = false;
-  @State carX: number = -36;
-  @State pulse: number = 0;
+  @State glow: number = 1;
 
-  // Searching animation: the car drives back and forth over a pulsing "radar" ring.
-  // Widget animations are capped at 2000 ms per cycle, so this loops short cycles.
-  private startSearchAnimation(): void {
-    this.carX = -36;
-    this.pulse = 0;
-    animateTo({ duration: 1400, curve: Curve.EaseInOut, iterations: -1, playMode: PlayMode.Alternate }, () => {
-      this.carX = 36;
-    });
-    animateTo({ duration: 1000, curve: Curve.EaseOut, iterations: -1 }, () => {
-      this.pulse = 1;
+  // Headlights + SEARCHING blink like the app. Widget animations run one iteration at a time,
+  // so each fade starts the next one when it finishes.
+  private blink(): void {
+    if (this.searchState !== 'searching') {
+      this.glow = 1;
+      return;
+    }
+    animateTo({
+      duration: 650,
+      curve: Curve.EaseInOut,
+      onFinish: () => this.blink()
+    }, () => {
+      this.glow = this.glow > 0.6 ? 0.2 : 1;
     });
   }
 
   // 'call' starts the app's EntryAbility in the background (no window) and runs its 'planTrip'
-  // handler: the same TripPlanner as the in-app button. The planner can take longer than the
-  // ~10 s the widget process is kept alive, so it cannot run here.
+  // handler: the same TripPlanner as the in-app button.
   private search(): void {
     postCardAction(this, {
       action: 'call',
@@ -59,50 +62,24 @@ struct OneTapCard {
     postCardAction(this, { action: 'message', params: { cmd: cmd } });
   }
 
-  private phaseTitle(): string {
-    if (this.ridePhase === 'riding') {
-      return 'On the road';
-    }
-    return this.status === 'confirmed' ? 'Booked' : 'Success!';
-  }
-
-  private phaseInfo(): string {
-    if (this.ridePhase === 'riding') {
-      return `${this.rideLeft} · ${this.totalPrice}`;
-    }
-    if (this.status === 'confirmed') {
-      return this.bayHint.length > 0 ? this.bayHint : this.pickupSummary;
-    }
-    return this.aiSignals.length > 0 ? `✦ AI · ${this.aiSignals}` : this.totalPrice;
-  }
-
-  private actionLabel(): string {
-    if (this.busy) {
-      return '…';
-    }
-    if (this.ridePhase === 'riding') {
-      return 'End ride';
-    }
-    return this.status === 'confirmed' ? 'Start ride' : `Confirm · ${this.totalPrice}`;
-  }
-
-  private actionCmd(): string {
-    if (this.ridePhase === 'riding') {
-      return 'endride';
-    }
-    return this.status === 'confirmed' ? 'startride' : 'confirm';
-  }
-
-  private reset(): void {
-    postCardAction(this, { action: 'message', params: { cmd: 'reset' } });
-  }
-
-  private openBooking(): void {
+  private openApp(): void {
     postCardAction(this, {
       action: 'router',
       abilityName: 'EntryAbility',
       params: { from: 'widget', screen: 'booking', session_id: this.sessionId }
     });
+  }
+
+  private hasCar(): boolean {
+    return this.searchState === 'found' && this.hasTrip;
+  }
+
+  private booked(): boolean {
+    return this.status === 'confirmed';
+  }
+
+  private headlightPoints(): number[][] {
+    return HEADLIGHT_POINTS.map((p: number[]) => [p[0] * HEADLIGHT_SCALE, p[1] * HEADLIGHT_SCALE]);
   }
 
   @Builder
@@ -113,157 +90,158 @@ struct OneTapCard {
         .fontWeight(FontWeight.Bolder)
         .fontColor(ONETAP_ORANGE)
       Blank()
-      if (this.searchState === 'found' && this.hasTrip && this.status !== 'confirmed') {
-        Text('↻ Search again')
+      if (this.hasCar() && this.booked()) {
+        Text('Booked')
           .fontSize(10)
+          .fontWeight(FontWeight.Medium)
           .fontColor(Color.White)
-          .border({ width: 1, color: '#66FFFFFF', radius: 10 })
-          .padding({ left: 7, right: 7, top: 3, bottom: 3 })
-          .onClick(() => this.search())
-      }
-      if (this.isMock && this.searchState === 'found') {
-        Text('MOCK')
-          .fontSize(8)
-          .fontColor('#FFD54F')
-          .border({ width: 1, color: '#FFD54F', radius: 4 })
-          .padding({ left: 3, right: 3 })
+          .backgroundColor(ONETAP_GREEN)
+          .borderRadius(9)
+          .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+      } else if (this.hasCar()) {
+        Text('Open ›')
+          .fontSize(10)
+          .fontColor(ONETAP_MUTED)
       }
     }
     .width('100%')
   }
 
   @Builder
-  idle(title: string, subtitle: string) {
-    Column({ space: 6 }) {
-      Stack() {
-        Circle({ width: 56, height: 56 }).fill(ONETAP_ORANGE)
-        Image($r('app.media.sixt_car_white'))
-          .width(38)
-          .height(18)
-          .objectFit(ImageFit.Contain)
-      }
-      Text(title)
-        .fontSize(14)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(Color.White)
-      Text(subtitle)
-        .fontSize(10)
-        .fontColor('#B3FFFFFF')
-        .textAlign(TextAlign.Center)
-        .maxLines(2)
+  carPhoto() {
+    Image(this.imgName.length > 0 ? 'memory://' + this.imgName : $r('app.media.sixt_car'))
+      .width('100%')
+      .layoutWeight(1)
+      .objectFit(ImageFit.Contain)
+  }
+
+  // White outline capsule, as the app's "Get my car" button.
+  @Builder
+  outlineButton(label: string, dim: boolean) {
+    Text(label)
+      .fontSize(12)
+      .fontWeight(FontWeight.Bold)
+      .fontColor(dim ? ONETAP_MUTED : Color.White)
+      .textAlign(TextAlign.Center)
+      .width('100%')
+      .height(28)
+      .borderRadius(14)
+      .border({ width: 1.5, color: dim ? '#4D9AA0A6' : Color.White })
+  }
+
+  @Builder
+  headlight(mirror: boolean) {
+    Stack() {
+      Polygon({ width: 134 * HEADLIGHT_SCALE, height: 60 * HEADLIGHT_SCALE })
+        .points(this.headlightPoints())
+        .fillOpacity(0)
+        .stroke(Color.White)
+        .strokeOpacity(0.25)
+        .strokeWidth(4)
+        .strokeLineJoin(LineJoinStyle.Round)
+      Polygon({ width: 134 * HEADLIGHT_SCALE, height: 60 * HEADLIGHT_SCALE })
+        .points(this.headlightPoints())
+        .fillOpacity(0)
+        .stroke(Color.White)
+        .strokeWidth(1.2)
+        .strokeLineJoin(LineJoinStyle.Round)
     }
-    .layoutWeight(1)
-    .justifyContent(FlexAlign.Center)
+    .width(134 * HEADLIGHT_SCALE)
+    .height(60 * HEADLIGHT_SCALE)
+    .scale({ x: mirror ? -1 : 1, y: 1 })
+  }
+
+  @Builder
+  idle(note: string, label: string) {
+    this.carPhoto()
+    if (note.length > 0) {
+      Text(note)
+        .fontSize(9)
+        .fontColor(ONETAP_MUTED)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+        .textAlign(TextAlign.Center)
+    }
+    this.outlineButton(label, false)
   }
 
   @Builder
   searching() {
     Column({ space: 8 }) {
-      Stack() {
-        Circle({ width: 64, height: 64 })
-          .fill(ONETAP_ORANGE)
-          .opacity(0.35 * (1 - this.pulse))
-          .scale({ x: 0.6 + 0.6 * this.pulse, y: 0.6 + 0.6 * this.pulse })
-        Image($r('app.media.sixt_car'))
-          .width(50)
-          .height(22)
-          .objectFit(ImageFit.Contain)
-          .translate({ x: this.carX })
+      Row({ space: 8 }) {
+        this.headlight(false)
+        this.headlight(true)
       }
-      .width('100%')
-      .height(64)
-      .clip(true)
-      .onAppear(() => this.startSearchAnimation())
-      Text('Searching…')
-        .fontSize(14)
-        .fontWeight(FontWeight.Bold)
+      Text('SEARCHING')
+        .fontSize(13)
+        .fontWeight(FontWeight.Bolder)
+        .letterSpacing(3)
         .fontColor(Color.White)
-      Text(this.agentStage.length > 0 ? this.agentStage : 'Finding the best car for your trip')
-        .fontSize(10)
-        .fontColor('#B3FFFFFF')
-        .textAlign(TextAlign.Center)
-        .maxLines(2)
+        .textShadow({ radius: 8, color: '#CCFFFFFF', offsetX: 0, offsetY: 0 })
     }
     .layoutWeight(1)
     .justifyContent(FlexAlign.Center)
+    .opacity(this.glow)
+    .onAppear(() => this.blink())
+    this.outlineButton('Searching…', true)
   }
 
   @Builder
   found() {
-    Column({ space: 3 }) {
-      Row({ space: 4 }) {
-        Text('✓')
-          .fontSize(12)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(Color.White)
-          .backgroundColor(this.ridePhase === 'riding' ? ONETAP_ORANGE : ONETAP_GREEN)
-          .borderRadius(9)
-          .width(18)
-          .height(18)
-          .textAlign(TextAlign.Center)
-        Text(this.phaseTitle())
-          .fontSize(13)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.ridePhase === 'riding' ? ONETAP_ORANGE : ONETAP_GREEN)
-      }
+    this.carPhoto()
+    Text(this.carTitle)
+      .fontSize(13)
+      .fontWeight(FontWeight.Bold)
+      .fontColor(Color.White)
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
       .width('100%')
-      Image(this.imgName.length > 0 ? 'memory://' + this.imgName : $r('app.media.sixt_car'))
+    if (this.booked()) {
+      Text(this.pickupSummary)
+        .fontSize(10)
+        .fontColor(ONETAP_MUTED)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
-        .layoutWeight(1)
-        .objectFit(ImageFit.Contain)
-      Text(this.carTitle)
+      // Same as the app: locked = filled "Unlock", unlocked = outline "Lock".
+      Button(this.busy ? '…' : (this.keyLocked ? 'Unlock' : 'Lock'), { type: ButtonType.Capsule })
+        .width('100%')
+        .height(28)
         .fontSize(12)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(Color.White)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .width('100%')
-      Text(this.phaseInfo())
-        .fontSize(9)
-        .fontColor(this.status === 'confirmed' ? '#B3FFFFFF' : '#FFB07A')
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .width('100%')
-      Button(this.actionLabel(), { type: ButtonType.Capsule })
-        .width('100%')
-        .height(26)
-        .fontSize(11)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(Color.White)
-        .backgroundColor(this.ridePhase === 'riding' ? '#2A2C33' : ONETAP_ORANGE)
-        .enabled(!this.busy)
-        .onClick(() => this.send(this.actionCmd()))
-    }
-    .layoutWeight(1)
-    .width('100%')
-  }
-
-  @Builder
-  ended() {
-    Column({ space: 6 }) {
-      Stack() {
-        Circle({ width: 52, height: 52 }).fill('#2A2C33')
-        Text('✓')
-          .fontSize(24)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(ONETAP_GREEN)
-      }
-      Text(this.status === 'cancelled' ? 'Booking cancelled' : 'Ride is over')
-        .fontSize(14)
         .fontWeight(FontWeight.Bold)
         .fontColor(Color.White)
-      Text(this.status === 'cancelled' ? this.carTitle : `Thanks for driving the ${this.carTitle}`)
-        .fontSize(10)
-        .fontColor('#B3FFFFFF')
-        .textAlign(TextAlign.Center)
-        .maxLines(2)
-      Text('Tap to find your next car ›')
-        .fontSize(10)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(ONETAP_ORANGE)
+        .backgroundColor(this.keyLocked ? ONETAP_ORANGE : Color.Transparent)
+        .border({ width: this.keyLocked ? 0 : 1.5, color: Color.White })
+        .enabled(!this.busy)
+        .onClick(() => this.send('lock'))
+    } else {
+      Row() {
+        Text(this.priceDay)
+          .fontSize(10)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(ONETAP_ORANGE)
+          .maxLines(1)
+          .layoutWeight(1)
+        Text(this.priceTotal)
+          .fontSize(10)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Color.White)
+          .textAlign(TextAlign.End)
+          .maxLines(1)
+          .layoutWeight(1)
+      }
+      .width('100%')
+      Button(this.busy ? '…' : 'Confirm', { type: ButtonType.Capsule })
+        .width('100%')
+        .height(28)
+        .fontSize(12)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(Color.White)
+        .backgroundColor(ONETAP_ORANGE)
+        .enabled(!this.busy)
+        .onClick(() => this.send('confirm'))
     }
-    .layoutWeight(1)
-    .justifyContent(FlexAlign.Center)
   }
 
   build() {
@@ -271,30 +249,24 @@ struct OneTapCard {
       this.header()
       if (this.searchState === 'searching') {
         this.searching()
-      } else if (this.searchState === 'ended') {
-        this.ended()
-      } else if (this.searchState === 'found' && this.hasTrip) {
+      } else if (this.hasCar()) {
         this.found()
       } else if (this.searchState === 'error') {
-        this.idle('Try again', this.message.length > 0 ? this.message : 'Search failed')
+        this.idle(this.message.length > 0 ? this.message : 'Search failed', 'Try again')
       } else {
-        this.idle('Find my car', 'One tap. Best car for your trip.')
+        this.idle('', 'Get my car')
       }
     }
     .width('100%')
     .height('100%')
     .padding(12)
-    .backgroundColor('#08090C')
+    .linearGradient({ angle: 180, colors: ONETAP_BG })
     .onClick(() => {
       if (this.searchState === 'searching') {
         return;
       }
-      if (this.searchState === 'ended') {
-        this.reset();
-        return;
-      }
-      if (this.searchState === 'found' && this.hasTrip) {
-        this.openBooking();
+      if (this.hasCar()) {
+        this.openApp();
       } else {
         this.search();
       }

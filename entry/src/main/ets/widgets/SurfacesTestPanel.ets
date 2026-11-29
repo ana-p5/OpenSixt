@@ -164,24 +164,6 @@ export struct SurfacesTestPanel {
     });
   }
 
-  // DEMO: car picked up now -> Live View switches to "on the road" with time left.
-  private startRide(): void {
-    this.run('Starting ride (demo)', async () => {
-      await WidgetController.startRideDemo(this.context());
-      return `Ride started (demo). Live View ${LiveViewService.isActive(this.context()) ? 'shows "on the road"' : 'is off'}.`;
-    });
-  }
-
-  // DEMO: finish the ride now (no backend call; the contract has no "completed" status).
-  private endRide(): void {
-    this.cancelArmed = false;
-    this.run('Ending ride (demo)', async () => {
-      await LiveViewService.stopLiveView(this.context());
-      await WidgetController.endRideDemo(this.context());
-      return 'Ride ended (demo). One Tap shows "Ride is over"; tap it to get "Find my car" again.';
-    });
-  }
-
   // Demo reset: One Tap widget back to "Find my car" and Live View off, ready for the next run.
   private resetOneTap(): void {
     this.cancelArmed = false;
@@ -266,8 +248,6 @@ export struct SurfacesTestPanel {
         this.action(this.cancelArmed ? '6. Cancel booking (tap to confirm)' : '6. Cancel booking (POST /v1/cancel)',
           false, () => this.cancel())
         this.action('7. Stop Live View', false, () => this.stopLive())
-        this.action('Start ride (simulated, after Confirm)', false, () => this.startRide())
-        this.action('End ride (simulated)', false, () => this.endRide())
         this.action('Reset One Tap widget (for the next demo)', true, () => this.resetOneTap())
 
         Text(this.status)
