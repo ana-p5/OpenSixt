@@ -6,7 +6,6 @@ import { http } from '@kit.NetworkKit';
 import { BackendConfig } from '../common/BackendConfig';
 import { TripApi } from '../common/TripApi';
 import { CalendarEventInput, HealRequest, TripState } from '../common/Types';
-import { WidgetUpdater } from '../widgets/WidgetUpdater';
 import { CalendarService } from './CalendarService';
 import { ContextResult } from './ContextResult';
 import { HealAlertService } from './HealAlertService';
@@ -222,6 +221,21 @@ export class TripWatchService {
     return cfg;
   }
 
+  private static sameNumber(a: number, b: number): boolean {
+    return a === b || (Number.isNaN(a) && Number.isNaN(b));
+  }
+
+  private static sameConfig(a: TripWatchConfig, b: TripWatchConfig): boolean {
+    return a.sessionId === b.sessionId &&
+      a.flightCode === b.flightCode &&
+      a.destinationName === b.destinationName &&
+      TripWatchService.sameNumber(a.destinationLat, b.destinationLat) &&
+      TripWatchService.sameNumber(a.destinationLon, b.destinationLon) &&
+      TripWatchService.sameNumber(a.baselineTempC, b.baselineTempC) &&
+      a.baselineIsWinter === b.baselineIsWinter &&
+      a.pollIntervalMs === b.pollIntervalMs;
+  }
+
   // Starts both the real HarmonyOS WorkScheduler deferred task and the foreground watchdog timer.
   // Returns true if the native @kit.BackgroundTasksKit WorkScheduler task registered cleanly.
   static async startWatching(
@@ -229,10 +243,21 @@ export class TripWatchService {
     onHealTriggered: HealTriggerListener,
     ctx?: common.Context
   ): Promise<boolean> {
+    const sameSession: boolean = config.sessionId.length > 0 &&
+      config.sessionId === TripWatchService.config.sessionId;
+    if (sameSession && TripWatchService.sameConfig(config, TripWatchService.config) &&
+      TripWatchService.timerId >= 0) {
+      TripWatchService.listener = onHealTriggered;
+      return TripWatchService.workSchedulerRegistered;
+    }
     TripWatchService.stopForegroundTimer();
     TripWatchService.config = config;
     TripWatchService.listener = onHealTriggered;
-    TripWatchService.lastEmittedSignature = '';
+    if (!sameSession) {
+      TripWatchService.lastEmittedSignature = '';
+      TripWatchService.baselineFlightStartMs = -1;
+      TripWatchService.baselineFlightTitle = '';
+    }
     TripWatchService.persistState(ctx);
 
     await TripWatchService.captureCalendarBaseline(ctx);
@@ -268,6 +293,7 @@ export class TripWatchService {
       TripWatchService.config = new TripWatchConfig();
       TripWatchService.baselineFlightStartMs = -1;
       TripWatchService.baselineFlightTitle = '';
+      TripWatchService.lastEmittedSignature = '';
     }
     p2Info(TAG, `watchdog stopped (cancelBackgroundWork=${cancelBackgroundWork})`);
   }
@@ -355,12 +381,6 @@ export class TripWatchService {
       const api: TripApi = new TripApi(backendCfg.baseUrl);
       const healedTrip: TripState = await api.heal(req.session_id, req.trigger, req.detail);
       await HealAlertService.onTripHealed(healedTrip, resolvedCtx);
-      try {
-        await WidgetUpdater.pushTripToWidget(resolvedCtx, healedTrip);
-      } catch (widgetErr) {
-        const we: BusinessError = widgetErr as BusinessError;
-        p2Warn(TAG, `WidgetUpdater.pushTripToWidget after heal failed: code=${we.code} msg=${we.message}`);
-      }
       p2Info(TAG, `REAL auto-heal succeeded: reservation=${healedTrip.reservation_id} status=${healedTrip.status}`);
       return healedTrip;
     } catch (err) {
@@ -657,16 +677,17 @@ export class TripWatchService {
     return 0;
   }
 
-  private static emitHealIfNew(healReq: HealRequest, report: WatchCheckReport): void {
+  static emitHealIfNew(healReq: HealRequest, report: WatchCheckReport): boolean {
     const signature: string = `${healReq.session_id}|${healReq.trigger}|${healReq.detail}`;
     if (signature === TripWatchService.lastEmittedSignature) {
-      return;
+      return false;
     }
     TripWatchService.lastEmittedSignature = signature;
     const cb: HealTriggerListener | null = TripWatchService.listener;
     if (cb !== null) {
       cb(healReq, report);
     }
+    return true;
   }
 
   private static persistState(ctx?: common.Context): void {

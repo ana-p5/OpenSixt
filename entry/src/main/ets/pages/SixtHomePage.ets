@@ -1,6 +1,6 @@
 // SIXT Sixth Sense — Zero-to-One-Click Booking Surface.
 // Strictly follows UI_SPEC.md: single viewport, zero scroll on the main canvas,
-// 1 orange primary CTA, <= 3 lines on the car stage, and all secondary/demo/settings
+// 1 orange primary CTA, <= 3 lines on the car stage, and all secondary/settings
 // tools tucked behind the top-right overflow menu (⋯).
 import { common } from '@kit.AbilityKit';
 import { BackendConfig } from '../common/BackendConfig';
@@ -143,6 +143,8 @@ struct SixtHomePage {
   @State menuNote: string = '';
 
   private lastHandledLaunchSeq: number = -1;
+  private lastSyncedTripJson: string = '';
+  private hydratingSession: boolean = false;
   // The app's own "Get my car" is running (the shared state then follows this screen).
   private planning: boolean = false;
   // This screen is mirroring a search the One Tap widget started (polls the shared state).
@@ -154,16 +156,12 @@ struct SixtHomePage {
     this.backendUrl = config.baseUrl;
     this.fastMock = config.fastMock;
     this.photosRead = MediaVisionService.picked().length;
-
-    const launchSession: string = AppStorage.get<string>(KEY_WIDGET_SESSION) ?? '';
-    if (launchSession.length > 0) {
-      this.lastHandledLaunchSeq = this.widgetLaunchSeq;
-      this.hydrateFromSession(launchSession);
-    }
+    this.handlePendingWidgetLaunch();
   }
 
   // Back in the foreground (e.g. from the home screen): show what the widget did meanwhile.
   onPageShow(): void {
+    this.handlePendingWidgetLaunch();
     this.syncFromShared();
   }
 
@@ -184,7 +182,7 @@ struct SixtHomePage {
   // Mirror the shared state: searching / found or booked trip (same photo, price, key) / error /
   // "Get my car". Skipped while this screen runs its own search or another action.
   private syncFromShared(): void {
-    if (this.planning || (this.busy && !this.followingSharedSearch)) {
+    if (this.planning || this.hydratingSession || (this.busy && !this.followingSharedSearch)) {
       return;
     }
     const ctx: common.UIAbilityContext = this.ctx();
@@ -192,6 +190,8 @@ struct SixtHomePage {
     if (state === SEARCH_RUNNING) {
       this.followingSharedSearch = true;
       this.activeTrip = null;
+      this.lastSyncedTripJson = '';
+      this.resetTransientUiState();
       this.busy = true;
       this.busyLabel = 'Finding your car…';
       this.startSharedPoll();
@@ -206,8 +206,15 @@ struct SixtHomePage {
     if (state === SEARCH_FOUND) {
       const trip: TripState | null = WidgetController.lastTrip(ctx);
       if (trip !== null) {
-        const current: TripState | null = this.activeTrip;
-        if (current === null || current.session_id !== trip.session_id || current.status !== trip.status) {
+        if (trip.status === 'cancelled') {
+          if (this.activeTrip !== null) {
+            this.applyTrip(trip, false, false);
+          }
+          this.keyLocked = WidgetController.isKeyLocked(ctx);
+          return;
+        }
+        const tripJson: string = JSON.stringify(trip);
+        if (this.activeTrip === null || tripJson !== this.lastSyncedTripJson) {
           this.applyTrip(trip, false, false);
         }
         this.keyLocked = WidgetController.isKeyLocked(ctx);
@@ -216,7 +223,8 @@ struct SixtHomePage {
     }
     if (this.activeTrip !== null) {
       this.activeTrip = null;
-      this.cancelArmed = false;
+      this.lastSyncedTripJson = '';
+      this.resetTransientUiState();
     }
     if (state === SEARCH_ERROR) {
       this.quietNote = WidgetController.searchError(ctx);
@@ -239,10 +247,19 @@ struct SixtHomePage {
     }
   }
 
-  // "Start over" / new test profile: clear the trip here and on the widget.
+  private resetTransientUiState(): void {
+    this.showOptions = false;
+    this.optionBusyId = '';
+    this.optionsNote = '';
+    this.cancelArmed = false;
+    this.cancelFeePreview = '';
+  }
+
+  // "Start over": clear the trip here and on the widget.
   private clearSharedTrip(): void {
     this.activeTrip = null;
-    this.cancelArmed = false;
+    this.lastSyncedTripJson = '';
+    this.resetTransientUiState();
     this.keyLocked = true;
     WidgetController.clearTrip(this.ctx()).catch((err: Error) => {
       p2Warn(TAG, `clearTrip warning: ${err.message}`);
@@ -259,25 +276,48 @@ struct SixtHomePage {
     return new TripApi(config.baseUrl);
   }
 
-  private onWidgetLaunch(): void {
-    if (this.widgetLaunchSeq <= 0 || this.widgetLaunchSeq === this.lastHandledLaunchSeq) {
-      return;
+  private handlePendingWidgetLaunch(): boolean {
+    const seq: number = AppStorage.get<number>(KEY_WIDGET_SEQ) ?? this.widgetLaunchSeq;
+    const launchSession: string = AppStorage.get<string>(KEY_WIDGET_SESSION) ?? '';
+    const hasNewSeq: boolean = seq > 0 && seq !== this.lastHandledLaunchSeq;
+    if (!hasNewSeq && launchSession.length === 0) {
+      return false;
     }
-    this.lastHandledLaunchSeq = this.widgetLaunchSeq;
-    let sessionId: string = AppStorage.get<string>(KEY_WIDGET_SESSION) ?? '';
+    if (seq > 0) {
+      this.lastHandledLaunchSeq = seq;
+    }
+    AppStorage.setOrCreate<string>(KEY_WIDGET_SESSION, '');
+    let sessionId: string = launchSession;
     if (sessionId.length === 0) {
       sessionId = TripSessionStore.getSessionId(this.ctx());
     }
     if (sessionId.length > 0) {
       this.hydrateFromSession(sessionId);
+      return true;
     }
+    return false;
+  }
+
+  private onWidgetLaunch(): void {
+    this.handlePendingWidgetLaunch();
   }
 
   private async hydrateFromSession(sessionId: string): Promise<void> {
-    const client: TripApi | null = this.api();
-    if (client === null || this.busy) {
+    if (this.followingSharedSearch) {
+      this.stopSharedPoll();
+      this.followingSharedSearch = false;
+      this.busy = false;
+      this.busyLabel = '';
+    }
+    if (this.busy || this.hydratingSession) {
       return;
     }
+    const client: TripApi | null = this.api();
+    if (client === null) {
+      this.quietNote = 'Backend URL not set (open ⋯)';
+      return;
+    }
+    this.hydratingSession = true;
     this.busy = true;
     this.busyLabel = 'Loading your car…';
     this.quietNote = '';
@@ -287,27 +327,38 @@ struct SixtHomePage {
     } catch (err) {
       p2Warn(TAG, `hydrateFromSession failed: ${(err as Error).message}`);
     } finally {
+      this.hydratingSession = false;
       this.busy = false;
       this.busyLabel = '';
     }
   }
 
   private async applyTrip(trip: TripState, pushSurfaces: boolean, speakReply: boolean): Promise<void> {
+    const prevSessionId: string = this.activeTrip !== null ? this.activeTrip.session_id : '';
     const url: string = trip.vehicle.image_url;
     if (url !== this.lastCarImageUrl) {
       this.lastCarImageUrl = url;
       this.carImageFailed = false;
     }
-    this.activeTrip = trip;
-    this.cancelArmed = false;
-    this.cancelFeePreview = '';
     this.quietNote = '';
 
     if (trip.status === 'cancelled') {
+      this.lastSyncedTripJson = '';
+      this.activeTrip = null;
+      this.resetTransientUiState();
       ContinuationService.clearActiveTrip();
       TripWatchService.stopWatching(true, this.ctx());
       ShareService.unregisterKnockShare();
     } else {
+      this.lastSyncedTripJson = JSON.stringify(trip);
+      this.activeTrip = trip;
+      this.cancelArmed = false;
+      this.cancelFeePreview = '';
+      if (prevSessionId !== trip.session_id) {
+        this.showOptions = false;
+        this.optionBusyId = '';
+        this.optionsNote = '';
+      }
       const screen: string = trip.status === 'confirmed' ? 'cockpit' : 'copilot';
       ContinuationService.setActiveTrip(trip.session_id, screen, trip.reservation_id);
       if (trip.status === 'confirmed') {
@@ -346,7 +397,7 @@ struct SixtHomePage {
       (healReq: HealRequest, _report: WatchCheckReport) => {
         TripWatchService.executeAutoHeal(healReq, this.ctx()).then((healed: TripState | null) => {
           if (healed !== null) {
-            this.applyTrip(healed, false, true);
+            this.applyTrip(healed, false, false);
           }
         }).catch((err: Error) => {
           p2Warn(TAG, `auto-heal failed: ${err.message}`);
@@ -457,14 +508,14 @@ struct SixtHomePage {
     });
   }
 
-  private async runCopilotRequest(req: CopilotRequest): Promise<void> {
+  private async runCopilotRequest(req: CopilotRequest): Promise<boolean> {
     if (this.busy) {
-      return;
+      return false;
     }
     const client: TripApi | null = this.api();
     if (client === null) {
       this.quietNote = 'Backend URL not set (open ⋯)';
-      return;
+      return false;
     }
     this.busy = true;
     this.busyLabel = 'Updating…';
@@ -472,8 +523,10 @@ struct SixtHomePage {
     try {
       const updated: TripState = await client.copilot(req);
       await this.applyTrip(updated, true, true);
+      return true;
     } catch (err) {
       this.quietNote = (err as Error).message;
+      return false;
     } finally {
       this.busy = false;
       this.busyLabel = '';
@@ -533,8 +586,10 @@ struct SixtHomePage {
       return;
     }
     const req: CopilotRequest = ShareService.buildCoDriverRequest(this.activeTrip.session_id);
-    await this.runCopilotRequest(req);
-    this.quietNote = 'Co-driver added';
+    const ok: boolean = await this.runCopilotRequest(req);
+    if (ok) {
+      this.quietNote = 'Co-driver added';
+    }
   }
 
   private async handleCancelTap(): Promise<void> {
@@ -543,6 +598,7 @@ struct SixtHomePage {
     }
     const client: TripApi | null = this.api();
     if (client === null) {
+      this.quietNote = 'Backend URL not set (open ⋯)';
       return;
     }
     const sessionId: string = this.activeTrip.session_id;
@@ -555,15 +611,17 @@ struct SixtHomePage {
         this.cancelArmed = true;
         this.cancelFeePreview = res.cancel_fee;
       } else {
-        this.cancelArmed = false;
-        this.cancelFeePreview = '';
+        this.resetTransientUiState();
         await LiveViewService.stopLiveView(this.ctx());
         await this.applyTrip(res, true, false);
         this.activeTrip = null;
+        this.lastSyncedTripJson = '';
+        this.resetTransientUiState();
         this.quietNote = 'Booking cancelled';
       }
     } catch (err) {
       this.cancelArmed = false;
+      this.cancelFeePreview = '';
       this.quietNote = `Cancel failed: ${(err as Error).message}`;
     } finally {
       this.busy = false;
@@ -651,7 +709,7 @@ struct SixtHomePage {
         .fontWeight(FontWeight.Bolder)
         .fontColor(COLOR_ORANGE)
         .letterSpacing(1)
-      if (this.activeTrip !== null && this.activeTrip.mode === 'fast_mock') {
+      if (this.activeTrip !== null && this.activeTrip.status !== 'cancelled' && this.activeTrip.mode === 'fast_mock') {
         Text('MOCK')
           .fontSize(10)
           .fontWeight(FontWeight.Bold)
@@ -1309,7 +1367,7 @@ struct SixtHomePage {
               this.showFleetBrowse = true;
             })
 
-            if (this.activeTrip !== null) {
+            if (this.activeTrip !== null && this.activeTrip.status !== 'cancelled') {
               Text('Trip')
                 .fontSize(12)
                 .fontColor(COLOR_MUTED)
