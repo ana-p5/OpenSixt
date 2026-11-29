@@ -5,8 +5,9 @@
 import { common } from '@kit.AbilityKit';
 import { BackendConfig } from '../common/BackendConfig';
 import { TripApi } from '../common/TripApi';
-import { CopilotRequest, HealRequest, PhotoInput, TripState } from '../common/Types';
+import { ConfigOption, CopilotRequest, HealRequest, PhotoInput, TripState } from '../common/Types';
 import { CarBrowseSheet } from '../components/CarBrowseSheet';
+import { addonSymbol, mileageSymbol, protectionSymbol } from '../components/OptionIcons';
 import {
   COLOR_BG_BOTTOM,
   COLOR_BG_MID,
@@ -166,6 +167,10 @@ struct SixtHomePage {
   // Secondary overflow sheet (⋯) — strictly off the main screen
   @State showMenu: boolean = false;
   @State showFleetBrowse: boolean = false;
+  // Add-ons & options panel (protection, mileage, add-ons of the current offer).
+  @State showOptions: boolean = false;
+  @State optionBusyId: string = ''; // option being changed ('' = none)
+  @State optionsNote: string = '';
   @State photosRead: number = 0;
   @State activeProfileId: string = ''; // loaded test profile ('' = none)
   @State backendUrl: string = '';
@@ -418,6 +423,46 @@ struct SixtHomePage {
     }
   }
 
+  // Options panel tap: one change per POST /v1/copilot. Protection and mileage pick one option;
+  // add-ons toggle. The backend only accepts changes before booking.
+  private async changeOption(kind: string, opt: ConfigOption): Promise<void> {
+    if (this.activeTrip === null || this.activeTrip.status !== 'staged' || this.busy ||
+      this.optionBusyId.length > 0) {
+      return;
+    }
+    const req: CopilotRequest = emptyCopilotRequest(this.activeTrip.session_id);
+    if (kind === 'protection') {
+      if (opt.selected) {
+        return;
+      }
+      req.protection_id = opt.id;
+    } else if (kind === 'mileage') {
+      if (opt.selected) {
+        return;
+      }
+      req.mileage_plan_number = opt.id;
+    } else if (opt.selected) {
+      req.remove_addon_code = opt.id;
+    } else {
+      req.add_addon_code = opt.id;
+    }
+    const client: TripApi | null = this.api();
+    if (client === null) {
+      this.optionsNote = 'Backend URL not set (open ⋯)';
+      return;
+    }
+    this.optionBusyId = `${kind}:${opt.id}`;
+    this.optionsNote = '';
+    try {
+      const updated: TripState = await client.copilot(req);
+      await this.applyTrip(updated, true, false);
+    } catch (err) {
+      this.optionsNote = (err as Error).message;
+    } finally {
+      this.optionBusyId = '';
+    }
+  }
+
   private async handleVoiceInput(transcript: string): Promise<void> {
     const clean: string = transcript.trim();
     if (clean.length === 0 || this.activeTrip === null) {
@@ -635,6 +680,10 @@ struct SixtHomePage {
 
       if (this.showVoiceFallbackSheet) {
         this.voiceFallbackOverlay()
+      }
+
+      if (this.showOptions && this.activeTrip !== null && this.activeTrip.status !== 'cancelled') {
+        this.tripOptionsOverlay()
       }
 
       if (this.showMenu) {
@@ -891,6 +940,60 @@ struct SixtHomePage {
     .backgroundColor(COLOR_CHIP)
   }
 
+  // Icon-only chip for one chosen option (protection, mileage plan or add-on).
+  @Builder
+  optionIcon(icon: Resource) {
+    Row() {
+      SymbolGlyph(icon)
+        .fontSize(14)
+        .fontColor([COLOR_TEXT_PRIMARY])
+    }
+    .width(28)
+    .height(28)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(14)
+    .backgroundColor(COLOR_CHIP)
+    .margin({ right: 6, bottom: 6 })
+  }
+
+  // Offer card: one icon per chosen option, then Edit (before booking) or Show (after) opens the panel.
+  @Builder
+  optionsIconRow() {
+    if (this.activeTrip !== null && (this.activeTrip.protections.length > 0 ||
+      this.activeTrip.mileage_plans.length > 0 || this.activeTrip.addons.length > 0)) {
+      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
+        ForEach(this.activeTrip.protections.filter((o: ConfigOption) => o.selected), (_o: ConfigOption) => {
+          this.optionIcon(protectionSymbol())
+        }, (o: ConfigOption) => `p-${o.id}`)
+        ForEach(this.activeTrip.mileage_plans.filter((o: ConfigOption) => o.selected), (_o: ConfigOption) => {
+          this.optionIcon(mileageSymbol())
+        }, (o: ConfigOption) => `m-${o.id}`)
+        ForEach(this.activeTrip.addons.filter((o: ConfigOption) => o.selected), (o: ConfigOption) => {
+          this.optionIcon(addonSymbol(o))
+        }, (o: ConfigOption) => `a-${o.id}`)
+        Row({ space: 4 }) {
+          SymbolGlyph(this.activeTrip.status === 'staged' ? $r('sys.symbol.square_and_pencil') : $r('sys.symbol.list_bullet'))
+            .fontSize(13)
+            .fontColor([COLOR_TEXT_PRIMARY])
+          Text(this.activeTrip.status === 'staged' ? 'Edit' : 'Show')
+            .fontSize(TYPE_CAPTION + 1)
+            .fontColor(COLOR_TEXT_PRIMARY)
+        }
+        .height(28)
+        .padding({ left: 10, right: 10 })
+        .borderRadius(14)
+        .backgroundColor(COLOR_CHIP)
+        .margin({ bottom: 6 })
+        .onClick(() => {
+          this.optionsNote = '';
+          this.showOptions = true;
+        })
+      }
+      .width('100%')
+      .margin({ top: 2 })
+    }
+  }
+
   @Builder
   carCard() {
     if (this.activeTrip !== null) {
@@ -949,6 +1052,8 @@ struct SixtHomePage {
           }
           .width('100%')
           .margin({ top: 14 })
+
+          this.optionsIconRow()
 
           if (this.activeTrip.vehicle.image_url.length > 0 && !this.carImageFailed) {
             Image(this.activeTrip.vehicle.image_url)
@@ -1180,6 +1285,137 @@ struct SixtHomePage {
     .onClick(() => {
       this.loadProfile(profile);
     })
+  }
+
+  // One option in the panel: icon, name, price, check mark when chosen. Tappable only before booking.
+  @Builder
+  optionRow(kind: string, opt: ConfigOption) {
+    Row({ space: 12 }) {
+      SymbolGlyph(kind === 'protection' ? protectionSymbol() : (kind === 'mileage' ? mileageSymbol() : addonSymbol(opt)))
+        .fontSize(20)
+        .fontColor([opt.selected ? COLOR_ORANGE : COLOR_TEXT_SECONDARY])
+      Column({ space: 2 }) {
+        Text(opt.label)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(COLOR_TEXT_PRIMARY)
+          .maxLines(2)
+        if (opt.price_label.length > 0) {
+          Text(opt.price_label)
+            .fontSize(12)
+            .fontColor(COLOR_MUTED)
+        }
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      if (this.optionBusyId === `${kind}:${opt.id}`) {
+        LoadingProgress()
+          .width(22)
+          .height(22)
+          .color(COLOR_ORANGE)
+      } else if (opt.selected) {
+        SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+          .fontSize(22)
+          .fontColor([COLOR_ORANGE])
+      } else if (this.activeTrip !== null && this.activeTrip.status === 'staged') {
+        SymbolGlyph($r('sys.symbol.circle'))
+          .fontSize(22)
+          .fontColor([COLOR_MUTED])
+      }
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+    .backgroundColor(COLOR_ELEVATED)
+    .borderRadius(16)
+    .border({ width: 1, color: opt.selected ? COLOR_ORANGE : COLOR_ELEVATED })
+    .onClick(() => {
+      this.changeOption(kind, opt);
+    })
+  }
+
+  @Builder
+  optionsSectionTitle(title: string) {
+    Text(title)
+      .fontSize(12)
+      .fontColor(COLOR_MUTED)
+      .width('100%')
+      .textAlign(TextAlign.Center)
+  }
+
+  // All protection packages, mileage plans and add-ons of the offer (from TripState).
+  @Builder
+  tripOptionsOverlay() {
+    Column() {
+      Stack() {
+        Text('Add-ons & options')
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(COLOR_TEXT_PRIMARY)
+        Row() {
+          Text('Done')
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COLOR_ORANGE)
+            .padding({ left: 8, top: 8, bottom: 8 })
+            .onClick(() => {
+              this.showOptions = false;
+            })
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.End)
+        .hitTestBehavior(HitTestMode.Transparent)
+      }
+      .width('100%')
+      .height(TOP_BAR_HEIGHT + 12)
+      .padding({ left: SPACE_GUTTER, right: SPACE_GUTTER, top: 8 })
+      .border({ width: { bottom: 1 }, color: COLOR_HAIRLINE })
+
+      if (this.activeTrip !== null) {
+        Scroll() {
+          Column({ space: 10 }) {
+            Text(this.activeTrip.status === 'staged'
+              ? this.totalLabel()
+              : `${this.totalLabel()} · booked, options can no longer be changed`)
+              .fontSize(13)
+              .fontColor(COLOR_TEXT_SECONDARY)
+              .width('100%')
+              .textAlign(TextAlign.Center)
+            if (this.optionsNote.length > 0) {
+              Text(this.optionsNote)
+                .fontSize(13)
+                .fontColor(COLOR_ORANGE)
+                .width('100%')
+                .textAlign(TextAlign.Center)
+            }
+            if (this.activeTrip.protections.length > 0) {
+              this.optionsSectionTitle('Protection')
+              ForEach(this.activeTrip.protections, (o: ConfigOption) => {
+                this.optionRow('protection', o)
+              }, (o: ConfigOption) => `p-${o.id}-${o.selected}`)
+            }
+            if (this.activeTrip.mileage_plans.length > 0) {
+              this.optionsSectionTitle('Mileage')
+              ForEach(this.activeTrip.mileage_plans, (o: ConfigOption) => {
+                this.optionRow('mileage', o)
+              }, (o: ConfigOption) => `m-${o.id}-${o.selected}`)
+            }
+            if (this.activeTrip.addons.length > 0) {
+              this.optionsSectionTitle('Add-ons')
+              ForEach(this.activeTrip.addons, (o: ConfigOption) => {
+                this.optionRow('addon', o)
+              }, (o: ConfigOption) => `a-${o.id}-${o.selected}`)
+            }
+          }
+          .width('100%')
+          .padding({ left: SPACE_GUTTER, right: SPACE_GUTTER, top: 14, bottom: 24 })
+        }
+        .layoutWeight(1)
+        .scrollBar(BarState.Off)
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(COLOR_SURFACE)
   }
 
   @Builder

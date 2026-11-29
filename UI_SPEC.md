@@ -8,7 +8,7 @@
 
 - **0 clicks (Proactive OS Surfaces):** Home-screen One Tap widget & Lock-Screen Live View surface the ready car automatically from on-device context.
 - **1 click (Main App):** Open the app → see **one** clear action → tap once to book.
-- **No information overload:** Never explain the AI pipeline, never show raw sensor counts, never list add-on/protection matrices, never display multi-line rationales on the main screen. The whole magic is that **SIXT already figured it out**.
+- **No information overload:** Never explain the AI pipeline, never show raw sensor counts, never list add-on/protection matrices (the car card only shows small icons for the chosen options), never display multi-line rationales on the main screen. The whole magic is that **SIXT already figured it out**.
 
 ---
 
@@ -28,7 +28,7 @@ Every state of the main screen (`SixtHomePage.ets`) MUST obey these limits:
 Never place any of the following on the primary viewport:
 - ❌ Progress checklists or multi-step logs (`Step 1… Step 2… Step 3…`)
 - ❌ Privacy summaries / scanned-item counters / `why_car`, `why_protection`, `why_mileage` paragraphs
-- ❌ Add-on, protection, or mileage-plan pill grids
+- ❌ Add-on, protection, or mileage-plan pill grids (allowed: one row of small icon-only chips for the **chosen** protection, mileage plan and add-ons, plus a small `Edit` / `Show` chip that opens the full **Add-ons & options** panel)
 - ❌ Fleet search / filter drawers (`CarBrowseSheet`) on the main canvas
 - ❌ Text input boxes or Quick-Action chip walls
 - ❌ Demo data buttons, Watchdog debug triggers, Backend URL inputs, or `fast_mock` switches
@@ -141,4 +141,4 @@ Before accepting any UI change to `SixtHomePage.ets`:
 1. Can a user go from cold launch to confirmed booking in **≤ 2 taps** (or **1 tap** from a widget) with **zero scrolling**?
 2. Are there **≤ 3 text lines** describing the car on the main screen?
 3. Is there **only 1 orange primary CTA** visible on screen?
-4. Are all add-ons, rationales, privacy metrics, demo buttons, and settings hidden behind `⋯`?
+4. Are rationales, privacy metrics, demo buttons, and settings hidden behind `⋯`, and is the full add-on/option list only in the **Add-ons & options** panel (opened from the card's `Edit` / `Show` chip)?
