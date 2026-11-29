@@ -110,7 +110,8 @@ SIXT                                     ⋯
 
            Share key  ·  Cancel
 ```
-- **1 primary CTA:** **`Unlock`** (toggles lock/unlock with tactile feedback; labeled `Simulated key` in subtle subtext when no physical car is paired).
+- **Booking confirmation:** Right after `Book now` succeeds, a full-screen **Booking confirmed** screen shows the reservation number, car, pickup station and time, return time, total, `Added to your calendar` (only if the calendar write succeeded) and one `Done` button that leads to this state.
+- **1 primary CTA:** Until the pickup time (or until **Demo: skip to pickup time** in `⋯`) it is a disabled countdown, **`Unlocks in 2d 4h 12m`** (under a day: `Unlocks in 03:12:05`), with `Simulated key · works from <pickup time>` as subtext. From the pickup time on it becomes **`Unlock`** (toggles lock/unlock with tactile feedback; labeled `Simulated key` in subtle subtext when no physical car is paired).
 - **Self-Heal banner:** Only appears if `last_heal_summary` / `alert_banner` is non-empty (1 compact blue pill: e.g. `Flight delayed · Rebooked 21:00`).
 - **Footer:** Two quiet text links — `Share key` (Knock-to-Share / add co-driver `AD`) and `Cancel` (2-step inline confirmation: tap once → shows fee → tap `Confirm cancel`).
 
@@ -121,8 +122,8 @@ SIXT                                     ⋯
 Tapping `⋯` opens a clean modal/drawer completely separated from the booking surface:
 1. **Context inputs:** Add trip photos (local OCR).
 2. **Fleet Browse:** Optional `POST /v1/cars/search` browser.
-3. **Test profiles:** five fictional trips (Ski weekend, Lake Como getaway, IKEA move, Family holiday, Business trip Berlin), each with a one-line description. Tapping one loads its calendar event, gallery screenshots, shared booking and AI memories (replacing the previous profile), closes the sheet and returns to **Get my car**; **Clear test profile** removes it again.
-4. **Demo & Watchdog** (only with a trip on screen): trigger simulated Flight Delay / Weather Self-Heal, Start over.
+3. **Test profiles:** five fictional trips (Ski weekend, Lake Como getaway, IKEA move, Family holiday, Business trip Berlin), each with a one-line description. Tapping one loads its calendar event, gallery screenshots and AI memories (replacing the previous profile), closes the sheet and returns to **Get my car**; **Clear test profile** removes it again.
+4. **Demo & Watchdog** (only with a trip on screen): trigger simulated Flight Delay / Weather Self-Heal, **Demo: skip to pickup time** (only while a booked trip's key countdown is running; makes the key work now in the app and on the One Tap widget), Start over.
 5. **Settings & Dev Tools:** Backend URL, `fast_mock` switch, links to `DevServicesPage` and `SurfacesTestPanel`.
 
 ---

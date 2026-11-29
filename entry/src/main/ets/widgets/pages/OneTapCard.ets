@@ -1,7 +1,7 @@
 // SIXT One Tap 2x2 widget: the app's main screen in miniature, driven by the SAME shared trip
 // (WidgetController stores it; the app mirrors it when it comes back to the foreground):
 // Get my car -> SEARCHING (blinking headlights) -> car photo + price [Confirm]
-// -> Booked [Unlock] <-> [Lock] (simulated key shared with the app).
+// -> Booked: countdown until pickup, then [Unlock] <-> [Lock] (simulated key shared with the app).
 // "Get my car" runs the app's trip planner in the background (call event, WidgetPlanRunner).
 // Tapping a found or booked card opens the app on that trip.
 
@@ -30,7 +30,20 @@ struct OneTapCard {
   @LocalStorageProp('message') message: string = '';
   @LocalStorageProp('imgName') imgName: string = '';
   @LocalStorageProp('busy') busy: boolean = false;
+  // Digital key timing (WidgetController.decorate): works from keyFromMs; keyWaitLabel while > 1 day.
+  @LocalStorageProp('keyFromMs') @Watch('onKeyTimeChange') keyFromMs: number = 0;
+  @LocalStorageProp('keyWaitLabel') keyWaitLabel: string = '';
   @State glow: number = 1;
+  @State countdownDone: boolean = false;
+  private keyTimer: TextTimerController = new TextTimerController();
+
+  onKeyTimeChange(): void {
+    this.countdownDone = false;
+  }
+
+  private msUntilKey(): number {
+    return this.keyFromMs - Date.now();
+  }
 
   // Headlights + SEARCHING blink like the app. Widget animations run one iteration at a time,
   // so each fade starts the next one when it finishes.
@@ -187,6 +200,20 @@ struct OneTapCard {
     this.outlineButton('Searching…', true)
   }
 
+  // Disabled-looking pill while the key does not work yet (more than a day before pickup).
+  @Builder
+  keyWaitPill(label: string) {
+    Text(label)
+      .fontSize(12)
+      .fontWeight(FontWeight.Bold)
+      .fontColor(ONETAP_MUTED)
+      .textAlign(TextAlign.Center)
+      .width('100%')
+      .height(28)
+      .borderRadius(14)
+      .border({ width: 1.5, color: ONETAP_MUTED })
+  }
+
   @Builder
   found() {
     this.carPhoto()
@@ -204,17 +231,45 @@ struct OneTapCard {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
-      // Same as the app: locked = filled "Unlock", unlocked = outline "Lock".
-      Button(this.busy ? '…' : (this.keyLocked ? 'Unlock' : 'Lock'), { type: ButtonType.Capsule })
+      // Same as the app: until pickup a countdown (live under a day), then
+      // locked = filled "Unlock", unlocked = outline "Lock".
+      if (!this.countdownDone && this.keyWaitLabel.length > 0) {
+        this.keyWaitPill(this.keyWaitLabel)
+      } else if (!this.countdownDone && this.msUntilKey() > 0) {
+        Row({ space: 4 }) {
+          Text('Unlocks in')
+            .fontSize(12)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(ONETAP_MUTED)
+          TextTimer({ isCountDown: true, count: this.msUntilKey(), controller: this.keyTimer })
+            .format('HH:mm:ss')
+            .fontSize(12)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(ONETAP_MUTED)
+            .onTimer(() => {
+              if (this.msUntilKey() <= 0) {
+                this.countdownDone = true;
+              }
+            })
+            .onAppear(() => this.keyTimer.start())
+        }
         .width('100%')
         .height(28)
-        .fontSize(12)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(Color.White)
-        .backgroundColor(this.keyLocked ? ONETAP_ORANGE : Color.Transparent)
-        .border({ width: this.keyLocked ? 0 : 1.5, color: Color.White })
-        .enabled(!this.busy)
-        .onClick(() => this.send('lock'))
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(14)
+        .border({ width: 1.5, color: ONETAP_MUTED })
+      } else {
+        Button(this.busy ? '…' : (this.keyLocked ? 'Unlock' : 'Lock'), { type: ButtonType.Capsule })
+          .width('100%')
+          .height(28)
+          .fontSize(12)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Color.White)
+          .backgroundColor(this.keyLocked ? ONETAP_ORANGE : Color.Transparent)
+          .border({ width: this.keyLocked ? 0 : 1.5, color: Color.White })
+          .enabled(!this.busy)
+          .onClick(() => this.send('lock'))
+      }
     } else {
       Row() {
         Text(this.priceDay)
