@@ -8,6 +8,7 @@ import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { PhotoInput } from '../common/Types';
 import { ContextResult } from './ContextResult';
 import { p2Error, p2Info, p2Warn } from './P2Log';
+import { TripProfile } from './TripProfiles';
 
 const TAG: string = 'MediaVision';
 
@@ -18,7 +19,7 @@ export const LIBRARY_SCAN_DAYS: number = 14;
 export const LIBRARY_SCAN_MAX_PHOTOS: number = 50;
 // The on-device AI prompt holds 3000 characters, so only the strongest trip photos go in.
 const LIBRARY_KEEP_PHOTOS: number = 3;
-const LIBRARY_KEEP_CHARS: number = 400;
+const LIBRARY_KEEP_CHARS: number = 600;
 // Large camera photos are decoded at most this big for text reading (speed).
 const OCR_MAX_SIDE_PX: number = 2048;
 // Words that mark a photo's text as trip-related (English + German).
@@ -84,8 +85,11 @@ function extractFilename(uri: string, index: number): string {
 // (@kit.CoreVisionKit textRecognition). Photos never leave the device (image_b64 is always '').
 export class MediaVisionService {
   private static scannedPhotos: PhotoInput[] = [];
-  // Text of the trip photos found by the last full-library search.
+  // Text of the trip photos found by the last full-library or profile-bundle search.
   private static libraryTexts: string[] = [];
+  // In-memory OCR cache keyed by photo URI or rawfile cache key so repeated taps/profile
+  // switches avoid re-running CoreVisionKit OCR on unchanged images.
+  private static ocrCache: Map<string, string> = new Map<string, string>();
 
   // Handoff contract method: opens permissionless PhotoViewPicker for 1 image,
   // runs on-device OCR at full clarity, and keeps raw image bytes on-device.
@@ -225,14 +229,22 @@ export class MediaVisionService {
       fetchResult = await helper.getAssets(fetchOptions);
       const total: number = Math.min(fetchResult.getCount(), LIBRARY_SCAN_MAX_PHOTOS);
 
-      ocrReady = await textRecognition.init();
-      if (!ocrReady) {
-        throw new Error('on-device text recognition did not start');
-      }
       const found: TripPhotoText[] = [];
       for (let i: number = 0; i < total; i++) {
         const asset: photoAccessHelper.PhotoAsset = await fetchResult.getObjectByPosition(i);
-        const text: string = await MediaVisionService.readText(asset.uri);
+        let text: string;
+        const cached: string | undefined = MediaVisionService.ocrCache.get(asset.uri);
+        if (cached !== undefined) {
+          text = cached;
+        } else {
+          if (!ocrReady) {
+            ocrReady = await textRecognition.init();
+            if (!ocrReady) {
+              throw new Error('on-device text recognition did not start');
+            }
+          }
+          text = await MediaVisionService.readText(asset.uri);
+        }
         report.scanned += 1;
         if (isOtherDemo(text, activeDemoTag)) {
           report.skippedDemo += 1;
@@ -282,6 +294,115 @@ export class MediaVisionService {
     return report;
   }
 
+  // Demo-bundle fallback: runs REAL on-device @kit.CoreVisionKit textRecognition over the active
+  // mock profile's bundled rawfile photos (travel screenshots + decoys) through the exact same
+  // isOtherDemo + tripHits + top-3 filter and OCR cache when READ_IMAGEVIDEO is unavailable or empty.
+  static async scanProfileBundle(ctx: common.Context, profile: TripProfile): Promise<LibraryScanReport> {
+    const report: LibraryScanReport = new LibraryScanReport();
+    const started: number = Date.now();
+    MediaVisionService.libraryTexts = [];
+    const activeDemoTag: string = profile.tag();
+    let ocrReady: boolean = false;
+    try {
+      const found: TripPhotoText[] = [];
+      for (let i: number = 0; i < profile.gallery.length; i++) {
+        const rawPath: string = profile.gallery[i].rawfilePath();
+        const cacheKey: string = `rawfile:${rawPath}`;
+        let text: string;
+        const cached: string | undefined = MediaVisionService.ocrCache.get(cacheKey);
+        if (cached !== undefined) {
+          text = cached;
+        } else {
+          if (!ocrReady) {
+            ocrReady = await textRecognition.init();
+            if (!ocrReady) {
+              throw new Error('on-device text recognition did not start');
+            }
+          }
+          text = await MediaVisionService.readRawfileText(ctx, rawPath, cacheKey);
+        }
+        report.scanned += 1;
+        if (isOtherDemo(text, activeDemoTag)) {
+          report.skippedDemo += 1;
+          continue;
+        }
+        const hits: number = tripHits(text);
+        if (hits > 0) {
+          found.push(new TripPhotoText(text, hits, i));
+        }
+      }
+      report.matched = found.length;
+      found.sort((a: TripPhotoText, b: TripPhotoText): number => b.hits !== a.hits ? b.hits - a.hits : a.order - b.order);
+      for (let i: number = 0; i < found.length && i < LIBRARY_KEEP_PHOTOS; i++) {
+        MediaVisionService.libraryTexts.push(found[i].text.substring(0, LIBRARY_KEEP_CHARS));
+      }
+      report.kept = MediaVisionService.libraryTexts.length;
+    } catch (err) {
+      const bizErr: BusinessError = err as BusinessError;
+      report.failed = true;
+      p2Error(TAG, `demo-bundle OCR (${profile.id}) failed: code=${bizErr.code ?? -1} msg=${bizErr.message}`);
+    } finally {
+      if (ocrReady) {
+        try {
+          await textRecognition.release();
+        } catch (_e) {
+          // Ignore release errors.
+        }
+      }
+    }
+    report.durationMs = Date.now() - started;
+    p2Info(TAG, `demo-bundle OCR (${profile.id}): read ${report.scanned}, trip ${report.matched}, ` +
+      `kept ${report.kept}, other demo ${report.skippedDemo}, ${report.durationMs} ms${report.failed ? ' (failed)' : ''}`);
+    return report;
+  }
+
+  // Text of one bundled rawfile photo; text recognition must already be initialised. '' if unreadable.
+  private static async readRawfileText(ctx: common.Context, rawPath: string, cacheKey: string): Promise<string> {
+    let imageSource: image.ImageSource | null = null;
+    let pixelMap: image.PixelMap | null = null;
+    try {
+      const bytes: Uint8Array = await ctx.resourceManager.getRawFileContent(rawPath);
+      const buffer: ArrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      imageSource = image.createImageSource(buffer);
+      const info: image.ImageInfo = await imageSource.getImageInfo();
+      const maxSide: number = Math.max(info.size.width, info.size.height);
+      const decode: image.DecodingOptions = {};
+      if (maxSide > OCR_MAX_SIDE_PX) {
+        const ratio: number = OCR_MAX_SIDE_PX / maxSide;
+        decode.desiredSize = {
+          width: Math.round(info.size.width * ratio),
+          height: Math.round(info.size.height * ratio)
+        };
+      }
+      pixelMap = await imageSource.createPixelMap(decode);
+      const visionInfo: textRecognition.VisionInfo = { pixelMap: pixelMap };
+      const config: textRecognition.TextRecognitionConfiguration = { isDirectionDetectionSupported: true };
+      const result: textRecognition.TextRecognitionResult = await textRecognition.recognizeText(visionInfo, config);
+      const trimmed: string = result.value !== undefined ? result.value.trim() : '';
+      MediaVisionService.ocrCache.set(cacheKey, trimmed);
+      return trimmed;
+    } catch (err) {
+      const bizErr: BusinessError = err as BusinessError;
+      p2Warn(TAG, `could not read bundled photo "${rawPath}": code=${bizErr.code ?? -1} msg=${bizErr.message}`);
+      return '';
+    } finally {
+      if (pixelMap !== null) {
+        try {
+          await pixelMap.release();
+        } catch (_e) {
+          // Ignore cleanup errors.
+        }
+      }
+      if (imageSource !== null) {
+        try {
+          await imageSource.release();
+        } catch (_e) {
+          // Ignore cleanup errors.
+        }
+      }
+    }
+  }
+
   // Text of one library photo; text recognition must already be initialised. '' if unreadable.
   private static async readText(uri: string): Promise<string> {
     let file: fileIo.File | null = null;
@@ -304,7 +425,9 @@ export class MediaVisionService {
       const visionInfo: textRecognition.VisionInfo = { pixelMap: pixelMap };
       const config: textRecognition.TextRecognitionConfiguration = { isDirectionDetectionSupported: true };
       const result: textRecognition.TextRecognitionResult = await textRecognition.recognizeText(visionInfo, config);
-      return result.value !== undefined ? result.value.trim() : '';
+      const trimmed: string = result.value !== undefined ? result.value.trim() : '';
+      MediaVisionService.ocrCache.set(uri, trimmed);
+      return trimmed;
     } catch (err) {
       const bizErr: BusinessError = err as BusinessError;
       p2Warn(TAG, `could not read a library photo: code=${bizErr.code ?? -1} msg=${bizErr.message}`);
@@ -364,6 +487,10 @@ export class MediaVisionService {
 
   static picked(): PhotoInput[] {
     return MediaVisionService.scannedPhotos.slice();
+  }
+
+  static libraryTextCount(): number {
+    return MediaVisionService.libraryTexts.length;
   }
 
   static ocrTexts(): string[] {

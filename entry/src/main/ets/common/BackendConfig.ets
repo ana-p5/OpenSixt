@@ -31,7 +31,7 @@ export class BackendConfig {
   // When true, widgets render a clearly labelled local mock TripState instead of calling the backend.
   useMock: boolean = false;
   // Sent as SenseRequest.fast_mock: true = backend's fast mock, false = live SIXT Stage MCP.
-  fastMock: boolean = true;
+  fastMock: boolean = false;
 
   static load(ctx: common.Context): BackendConfig {
     const config = new BackendConfig();
@@ -45,7 +45,7 @@ export class BackendConfig {
       }
       config.demoSessionId = raw.demo_session_id ?? '';
       config.useMock = raw.use_mock ?? (config.baseUrl.length === 0);
-      config.fastMock = raw.fast_mock ?? true;
+      config.fastMock = raw.fast_mock ?? false;
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'No %{public}s found. %{public}s', CONFIG_FILE, JSON.stringify(err));
     }

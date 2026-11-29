@@ -463,10 +463,10 @@ export class TripProfileService {
       await DemoDataService.removeCalendarEvents(ctx, TripProfileService.eventTitles());
       const events: CalendarEventInput[] = profile.allEventsFor();
       if (events.length > 0) {
-        result.calendar = await CalendarService.writeBack(ctx, events[0]);
+        result.calendar = await CalendarService.writeBack(ctx, events[0], false);
       }
       for (let i: number = 1; i < events.length; i++) {
-        const wroteClutter: boolean = await CalendarService.writeBack(ctx, events[i]);
+        const wroteClutter: boolean = await CalendarService.writeBack(ctx, events[i], false);
         if (wroteClutter) {
           result.clutterWritten += 1;
         }
@@ -481,7 +481,7 @@ export class TripProfileService {
     } else {
       try {
         result.photos = await DemoDataService.savePhotosToGallery(ctx, profile.photos);
-        if (result.photos > 0) {
+        if (result.photos >= result.photosWanted && result.photosWanted > 0) {
           TripProfileService.markGalleriesSaved(ctx, [profile.id]);
         }
       } catch (err) {
@@ -513,30 +513,24 @@ export class TripProfileService {
     }
 
     try {
-      const saved: number = await DemoDataService.savePhotosToGallery(ctx, allNames);
-      result.savedPhotos = saved;
-      if (saved >= result.totalPhotos) {
-        const allIds: string[] = [];
-        for (const profile of PROFILES) {
-          allIds.push(profile.id);
-        }
-        TripProfileService.markGalleriesSaved(ctx, allIds);
-        result.savedProfileIds = allIds;
-      } else if (saved > 0) {
-        const coveredIds: string[] = [];
-        let remaining: number = saved;
-        for (const profile of PROFILES) {
-          if (remaining >= profile.photos.length) {
-            coveredIds.push(profile.id);
-            remaining -= profile.photos.length;
-          } else {
+      const savedNames: string[] = await DemoDataService.savePhotosToGalleryDetailed(ctx, allNames);
+      result.savedPhotos = savedNames.length;
+      const coveredIds: string[] = [];
+      for (const profile of PROFILES) {
+        let allSaved: boolean = profile.photos.length > 0;
+        for (const photoName of profile.photos) {
+          if (!savedNames.includes(photoName)) {
+            allSaved = false;
             break;
           }
         }
-        if (coveredIds.length > 0) {
-          TripProfileService.markGalleriesSaved(ctx, coveredIds);
-          result.savedProfileIds = coveredIds;
+        if (allSaved) {
+          coveredIds.push(profile.id);
         }
+      }
+      if (coveredIds.length > 0) {
+        TripProfileService.markGalleriesSaved(ctx, coveredIds);
+        result.savedProfileIds = coveredIds;
       }
     } catch (err) {
       p2Warn(TAG, `seedAllGalleries failed: ${(err as Error).message}`);

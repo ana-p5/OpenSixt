@@ -18,14 +18,12 @@ import {
   COLOR_DANGER,
   COLOR_ELEVATED,
   COLOR_GREEN,
-  COLOR_GREEN_DIM,
   COLOR_HAIRLINE,
   COLOR_HEAL_BLUE,
   COLOR_MUTED,
   COLOR_OBSIDIAN,
   COLOR_ORANGE,
   COLOR_ORANGE_DIM,
-  COLOR_STAGE_GLOW,
   COLOR_SURFACE,
   COLOR_TEXT_PRIMARY,
   COLOR_TEXT_SECONDARY,
@@ -36,10 +34,7 @@ import {
   TOP_BAR_HEIGHT,
   TYPE_BODY,
   TYPE_CAPTION,
-  TYPE_DISPLAY,
-  TYPE_PRICE,
   TYPE_SUB,
-  TYPE_TITLE,
   PriceValue,
   STUDIO_COPPER,
   STUDIO_COPPER_CLEAR,
@@ -123,18 +118,6 @@ function ctaStyle(filled: boolean) {
 }
 
 @Extend(Text)
-function pillStyle(fg: ResourceColor, bg: ResourceColor) {
-  .fontSize(TYPE_CAPTION + 1)
-  .fontWeight(FontWeight.Medium)
-  .fontColor(fg)
-  .backgroundColor(bg)
-  .padding({ left: 14, right: 14, top: 6, bottom: 6 })
-  .borderRadius(20)
-  .maxLines(1)
-  .textOverflow({ overflow: TextOverflow.Ellipsis })
-}
-
-@Extend(Text)
 function quietStyle(accent: boolean) {
   .fontSize(TYPE_CAPTION + 1)
   .fontColor(accent ? COLOR_ORANGE : COLOR_MUTED)
@@ -185,7 +168,7 @@ struct SixtHomePage {
   @State inspectedPhoto: ProfilePhoto | null = null;
   @State inspectedProfileName: string = '';
   @State backendUrl: string = '';
-  @State fastMock: boolean = true;
+  @State fastMock: boolean = false;
   @State menuNote: string = '';
 
   private lastHandledLaunchSeq: number = -1;
@@ -213,6 +196,30 @@ struct SixtHomePage {
   // Back in the foreground (e.g. from the home screen): show what the widget did meanwhile.
   onPageShow(): void {
     this.syncFromShared();
+  }
+
+  onBackPress(): boolean {
+    if (this.inspectedPhoto !== null) {
+      this.inspectedPhoto = null;
+      return true;
+    }
+    if (this.showFleetBrowse) {
+      this.showFleetBrowse = false;
+      return true;
+    }
+    if (this.showMenu) {
+      this.showMenu = false;
+      return true;
+    }
+    if (this.showOptions) {
+      this.showOptions = false;
+      return true;
+    }
+    if (this.showVoiceFallbackSheet) {
+      this.showVoiceFallbackSheet = false;
+      return true;
+    }
+    return false;
   }
 
   aboutToDisappear(): void {
@@ -255,7 +262,13 @@ struct SixtHomePage {
       const trip: TripState | null = WidgetController.lastTrip(ctx);
       if (trip !== null) {
         const current: TripState | null = this.activeTrip;
-        if (current === null || current.session_id !== trip.session_id || current.status !== trip.status) {
+        if (current === null ||
+          current.session_id !== trip.session_id ||
+          current.status !== trip.status ||
+          current.pickup_at !== trip.pickup_at ||
+          current.total_price !== trip.total_price ||
+          current.last_heal_summary !== trip.last_heal_summary ||
+          current.vehicle.offer_id !== trip.vehicle.offer_id) {
           this.applyTrip(trip, false, false);
         }
         this.keyLocked = WidgetController.isKeyLocked(ctx);
@@ -264,7 +277,9 @@ struct SixtHomePage {
     }
     if (this.activeTrip !== null) {
       this.activeTrip = null;
+      this.showOptions = false;
       this.cancelArmed = false;
+      this.cancelFeePreview = '';
     }
     if (state === SEARCH_ERROR) {
       this.quietNote = WidgetController.searchError(ctx);
@@ -290,8 +305,13 @@ struct SixtHomePage {
   // "Start over" / new test profile: clear the trip here and on the widget.
   private clearSharedTrip(): void {
     this.activeTrip = null;
+    this.showOptions = false;
+    this.cancelFeePreview = '';
     this.cancelArmed = false;
     this.keyLocked = true;
+    TripWatchService.stopWatching(true, this.ctx());
+    ShareService.unregisterKnockShare();
+    ContinuationService.clearActiveTrip();
     WidgetController.clearTrip(this.ctx()).catch((err: Error) => {
       p2Warn(TAG, `clearTrip warning: ${err.message}`);
     });
@@ -483,12 +503,21 @@ struct SixtHomePage {
   private sixtOffersUrl(trip: TripState): string {
     const iso = (t: string): string => encodeURIComponent(t.trim().replace(' ', 'T'));
     const station: string = encodeURIComponent(trip.pickup_station);
+    const subLow: string = trip.vehicle.subtitle.toLowerCase();
+    const titleLow: string = trip.vehicle.title.toLowerCase();
+    const isVan: boolean = (subLow.includes('van') && !subLow.includes('minivan') && !subLow.includes('mini_van')) ||
+      subLow.includes('cargo') ||
+      subLow.includes('truck') ||
+      titleLow.includes('sprinter') ||
+      titleLow.includes('crafter') ||
+      titleLow.includes('cargo');
+    const vehicleType: string = isVan ? 'van' : 'car';
     const params: string[] = [
       `zen_pu_title=${station}`,
       `zen_do_title=${station}`,
       `zen_pu_time=${iso(trip.pickup_at)}`,
       `zen_do_time=${iso(trip.return_at)}`,
-      'zen_vehicle_type=car'
+      `zen_vehicle_type=${vehicleType}`
     ];
     return `https://www.sixt.com/betafunnel/#/offerlist?${params.join('&')}`;
   }
@@ -505,14 +534,14 @@ struct SixtHomePage {
     });
   }
 
-  private async runCopilotRequest(req: CopilotRequest): Promise<void> {
+  private async runCopilotRequest(req: CopilotRequest): Promise<boolean> {
     if (this.busy) {
-      return;
+      return false;
     }
     const client: TripApi | null = this.api();
     if (client === null) {
       this.quietNote = 'Backend URL not set (open ⋯)';
-      return;
+      return false;
     }
     this.busy = true;
     this.busyLabel = 'Updating…';
@@ -520,8 +549,10 @@ struct SixtHomePage {
     try {
       const updated: TripState = await client.copilot(req);
       await this.applyTrip(updated, true, true);
+      return true;
     } catch (err) {
       this.quietNote = (err as Error).message;
+      return false;
     } finally {
       this.busy = false;
       this.busyLabel = '';
@@ -629,8 +660,10 @@ struct SixtHomePage {
       return;
     }
     const req: CopilotRequest = ShareService.buildCoDriverRequest(this.activeTrip.session_id);
-    await this.runCopilotRequest(req);
-    this.quietNote = 'Co-driver added';
+    const ok: boolean = await this.runCopilotRequest(req);
+    if (ok) {
+      this.quietNote = 'Co-driver added';
+    }
   }
 
   private async handleCancelTap(): Promise<void> {
@@ -668,6 +701,23 @@ struct SixtHomePage {
   }
 
   // ---- Secondary Overflow Menu (⋯) Actions ----
+
+  private simulatedDelayDetail(trip: TripState): string {
+    const calTitle: string = trip.calendar_writeback.title.trim();
+    const subject: string = calTitle.length > 0
+      ? calTitle
+      : (trip.pickup_station.trim().length > 0 ? trip.pickup_station.trim() : 'Trip pickup');
+    return `${subject} delayed +120m`;
+  }
+
+  private simulatedWeatherDetail(trip: TripState): string {
+    const dest: string = trip.world.destination_name.trim();
+    const place: string = dest.length > 0
+      ? dest
+      : (trip.pickup_station.trim().length > 0 ? trip.pickup_station.trim() : 'destination');
+    const condition: string = trip.world.is_winter ? 'Heavy snowfall' : 'Severe storm';
+    return `${condition} at ${place}`;
+  }
 
   private async triggerSimulatedHeal(trigger: string, detail: string): Promise<void> {
     if (this.busy || this.activeTrip === null) {
@@ -768,6 +818,8 @@ struct SixtHomePage {
       this.activeProfileId = '';
       this.savedGalleryIds = TripProfileService.savedGalleryIds(this.ctx());
       this.photosRead = MediaVisionService.picked().length;
+      this.clearSharedTrip();
+      this.quietNote = '';
       this.menuNote = `Test profile cleared (${removed} calendar event(s) removed; screenshots stay in Gallery)`;
     } catch (err) {
       this.menuNote = `Clearing failed: ${(err as Error).message}`;
@@ -875,6 +927,9 @@ struct SixtHomePage {
       .height(40)
       .backgroundColor(Color.Transparent)
       .onClick(() => {
+        this.menuNote = '';
+        this.photosRead = MediaVisionService.picked().length;
+        this.savedGalleryIds = TripProfileService.savedGalleryIds(this.ctx());
         this.showFleetBrowse = false;
         this.showMenu = true;
       })
@@ -914,16 +969,6 @@ struct SixtHomePage {
       return 0;
     }
     return p.amount / rentalDays(this.activeTrip.pickup_at, this.activeTrip.return_at);
-  }
-
-  private perDayWhole(): string {
-    return `${Math.floor(this.perDay())}`;
-  }
-
-  private perDayCents(): string {
-    const p: PriceValue | null = this.price();
-    const cents: string = this.perDay().toFixed(2).split('.')[1];
-    return `.${cents} ${p !== null ? formatMoney(0, p.code).split(' ')[1] ?? '€' : '€'}`;
   }
 
   private perDayLabel(): string {
@@ -1731,10 +1776,14 @@ struct SixtHomePage {
                 .margin({ top: 6 })
               if (this.activeTrip !== null && this.activeTrip.status !== 'cancelled') {
                 this.menuButton('Simulate Flight Delay (+2h)', false, () => {
-                  this.triggerSimulatedHeal('flight_delay', 'LH123 delayed +120m');
+                  if (this.activeTrip !== null) {
+                    this.triggerSimulatedHeal('flight_delay', this.simulatedDelayDetail(this.activeTrip));
+                  }
                 })
                 this.menuButton('Simulate Weather Alert', false, () => {
-                  this.triggerSimulatedHeal('weather_alert', 'Heavy snowfall (-7°C) at St. Anton');
+                  if (this.activeTrip !== null) {
+                    this.triggerSimulatedHeal('weather_alert', this.simulatedWeatherDetail(this.activeTrip));
+                  }
                 })
               }
               this.menuButton('Start over (clear screen)', false, () => {

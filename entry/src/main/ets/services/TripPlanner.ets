@@ -3,12 +3,13 @@ import { BackendConfig } from '../common/BackendConfig';
 import { TripApi } from '../common/TripApi';
 import { CalendarEventInput, PrivacySummary, SenseRequest, TripState } from '../common/Types';
 import { WidgetUpdater } from '../widgets/WidgetUpdater';
+import { AgentMemoryService } from './AgentMemoryService';
 import { TripNeeds, LocalNeedsService } from './LocalNeedsService';
-import { MediaVisionService } from './MediaVisionService';
+import { LibraryScanReport, MediaVisionService } from './MediaVisionService';
 import { p2Error, p2Info, p2Warn } from './P2Log';
 import { PermissionService } from './PermissionService';
 import { FirewallResult, PrivacyFirewall, PrivacyFirewallOptions } from './PrivacyFirewall';
-import { TripProfileService } from './TripProfiles';
+import { TripProfile, TripProfileService } from './TripProfiles';
 
 const TAG: string = 'Planner';
 const PHOTO_LIBRARY_PERMISSION: Permissions[] = ['ohos.permission.READ_IMAGEVIDEO'];
@@ -34,11 +35,30 @@ export class TripPlanResult {
 // send ONLY the needs (as ocr_texts lines) to POST /v1/sense -> suggested car.
 export class TripPlanner {
   // Photo text for this plan: with full library access, search the last 14 days of photos on this
-  // phone. Without it, only photos the user added via "Add trip photos" are used (no picker here).
+  // phone. If access is unavailable or finds 0 trip photos while a mock profile is loaded, fall
+  // back to real on-device CoreVisionKit OCR over that profile's bundled screenshots + decoys.
   private static async collectPhotos(ctx: common.UIAbilityContext): Promise<void> {
+    const activeId: string = TripProfileService.activeId(ctx);
+    const activeTag: string = activeId.toUpperCase();
+    const activeProfile: TripProfile | null = activeId.length > 0 ? TripProfileService.byId(activeId) : null;
+
     const granted: boolean = await PermissionService.ensurePermissions(PHOTO_LIBRARY_PERMISSION, ctx);
     if (granted) {
-      await MediaVisionService.scanRecentLibrary(ctx, TripProfileService.activeTag(ctx));
+      const report: LibraryScanReport = await MediaVisionService.scanRecentLibrary(ctx, activeTag);
+      if (!report.failed && report.kept > 0) {
+        return;
+      }
+      if (activeProfile !== null) {
+        p2Info(TAG, `library scan kept ${report.kept} photo(s) (failed=${report.failed}); ` +
+          `running on-device CoreVisionKit OCR on "${activeProfile.id}" profile bundle`);
+        await MediaVisionService.scanProfileBundle(ctx, activeProfile);
+      }
+      return;
+    }
+
+    if (activeProfile !== null) {
+      p2Info(TAG, `no full photo access; running on-device CoreVisionKit OCR on "${activeProfile.id}" profile bundle`);
+      await MediaVisionService.scanProfileBundle(ctx, activeProfile);
       return;
     }
     p2Info(TAG, `no full photo access; using ${MediaVisionService.picked().length} photo(s) added by the user`);
@@ -79,11 +99,19 @@ export class TripPlanner {
 
     onProgress(STEP_COLLECT);
     await TripPlanner.collectPhotos(ctx);
+    if (AgentMemoryService.memories().length === 0) {
+      const activeId: string = TripProfileService.activeId(ctx);
+      const activeProfile: TripProfile | null = activeId.length > 0 ? TripProfileService.byId(activeId) : null;
+      if (activeProfile !== null && activeProfile.memories.length > 0) {
+        AgentMemoryService.injectDemoMemories(activeProfile.memories);
+        p2Info(TAG, `restored ${activeProfile.memories.length} demo memory item(s) for profile "${activeProfile.id}"`);
+      }
+    }
     const fwOpts: PrivacyFirewallOptions = new PrivacyFirewallOptions();
     const collected: FirewallResult = await PrivacyFirewall.buildSenseWithReport(fwOpts, ctx);
     result.privacy = collected.privacy;
     result.simulatedSources = collected.simulatedSources;
-    result.photosRead = MediaVisionService.picked().length;
+    result.photosRead = MediaVisionService.picked().length + MediaVisionService.libraryTextCount();
 
     onProgress(STEP_ANALYZE);
     result.needs = await LocalNeedsService.extract(collected.request);

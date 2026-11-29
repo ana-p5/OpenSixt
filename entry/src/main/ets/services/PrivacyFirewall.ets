@@ -41,7 +41,6 @@ const TRIP_KEYWORDS: string[] = [
   'airport',
   'muc',
   'train',
-  'ice',
   'hotel',
   'airbnb',
   'chalet',
@@ -63,6 +62,8 @@ const TRIP_KEYWORDS: string[] = [
   'italy'
 ];
 
+const ICE_TRAIN_RE: RegExp = new RegExp('\\bice\\b', 'i');
+
 export class PrivacyFirewallOptions {
   voicePrompt: string = ''; // From Person 4's speech input, or ''
   demoPreset: string = '';  // '' | 'alpine_ski' | 'lake_como' | 'ikea_move'
@@ -82,8 +83,11 @@ export class FirewallResult {
   }
 }
 
-function isClutterEvent(ev: CalendarEventInput): boolean {
+export function isClutterEvent(ev: CalendarEventInput): boolean {
   const combined: string = `${ev.title} ${ev.location}`.toLowerCase();
+  if (ICE_TRAIN_RE.test(combined)) {
+    return false;
+  }
   for (const tripWord of TRIP_KEYWORDS) {
     if (combined.includes(tripWord)) {
       return false;

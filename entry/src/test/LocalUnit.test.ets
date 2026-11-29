@@ -3,12 +3,14 @@ import {
   CalendarEventInput,
   ConfigOption,
   ContinuationPacket,
+  DeviceLocationInput,
   DigitalKeyData,
   HealRequest,
   KnockSharePayload,
   LiveViewData,
   PrivacySummary,
   ScenicPoi,
+  SenseRequest,
   TripState,
   VehicleOffer,
   WidgetCardData,
@@ -17,7 +19,7 @@ import {
 import { detectImageExtension } from '../main/ets/services/DemoDataService';
 import { LocalNeedsService, NEEDS_SOURCE_RULES, TripNeeds } from '../main/ets/services/LocalNeedsService';
 import { isOtherDemo, tripHits } from '../main/ets/services/MediaVisionService';
-import { PrivacyFirewall } from '../main/ets/services/PrivacyFirewall';
+import { isClutterEvent, PrivacyFirewall } from '../main/ets/services/PrivacyFirewall';
 import { ProfilePhoto, TripProfile, TripProfileService } from '../main/ets/services/TripProfiles';
 import { extractFlightCode, TripWatchConfig, TripWatchService } from '../main/ets/services/TripWatchService';
 import { WidgetController, WidgetView } from '../main/ets/widgets/WidgetController';
@@ -330,7 +332,7 @@ export default function localUnitTest(): void {
       expect(view.badge).assertEqual('SELF-HEALED');
       expect(view.carTitle).assertEqual('BMW X3 xDrive');
       expect(view.totalPrice).assertEqual('724.29 EUR');
-      expect(view.swapOfferId).assertEqual('offer-porsche-cayenne');
+      expect(view.swapOfferId).assertEqual('');
       expect(view.bayHint).assertEqual('MUC T2 · Deck P20 · Bay 14');
       expect(view.addonsLabel).assertEqual('All Inclusive Protection · Ski rack');
       expect(view.routeLabel).assertEqual('216 km · 2h 42m · Austria');
@@ -402,31 +404,6 @@ export default function localUnitTest(): void {
     });
 
     it('generates main trip + clutter events aligned with PrivacyFirewall clutter rules', 0, () => {
-      const clutterKeywords: string[] = [
-        'standup', 'daily sync', 'dentist', 'haircut', 'gym', 'workout',
-        'groceries', 'laundry', 'pay bills', 'birthday reminder', '1:1'
-      ];
-      const tripKeywords: string[] = [
-        'flight', 'airport', 'muc', 'train', 'ice', 'hotel', 'airbnb', 'chalet',
-        'ski', 'snowboard', 'trip', 'travel', 'vacation', 'weekend', 'rental',
-        'sixt', 'como', 'ikea', 'move', 'arlberg', 'anton', 'munich', 'austria', 'italy'
-      ];
-
-      const matchesClutter = (ev: CalendarEventInput): boolean => {
-        const combined: string = `${ev.title} ${ev.location}`.toLowerCase();
-        for (const tw of tripKeywords) {
-          if (combined.includes(tw)) {
-            return false;
-          }
-        }
-        for (const cw of clutterKeywords) {
-          if (combined.includes(cw)) {
-            return true;
-          }
-        }
-        return false;
-      };
-
       const profiles: TripProfile[] = TripProfileService.all();
       for (const profile of profiles) {
         expect(profile.clutterEvents.length).assertEqual(2);
@@ -436,14 +413,207 @@ export default function localUnitTest(): void {
         const mainEvent: CalendarEventInput = allEvents[0];
         expect(mainEvent.title).assertEqual(profile.eventTitle);
         expect(mainEvent.location).assertEqual(profile.eventLocation);
-        expect(matchesClutter(mainEvent)).assertFalse();
+        expect(isClutterEvent(mainEvent)).assertFalse();
 
         for (let i: number = 1; i < allEvents.length; i++) {
           const clutterEv: CalendarEventInput = allEvents[i];
-          expect(matchesClutter(clutterEv)).assertTrue();
+          expect(isClutterEvent(clutterEv)).assertTrue();
           expect(Date.parse(clutterEv.end_iso) > Date.parse(clutterEv.start_iso)).assertTrue();
           expect(PrivacyFirewall.scrubPii(clutterEv.title)).assertEqual(clutterEv.title);
         }
+      }
+
+      // Word-boundary check: "office" / "service" must NOT match the "ICE" train keyword.
+      const officeSync: CalendarEventInput = {
+        title: 'Office Daily Sync',
+        location: 'Service Desk',
+        start_iso: '2026-12-01T09:00:00+01:00',
+        end_iso: '2026-12-01T09:30:00+01:00'
+      };
+      expect(isClutterEvent(officeSync)).assertTrue();
+
+      const iceTrain: CalendarEventInput = {
+        title: 'ICE 1007 -> Berlin Hbf',
+        location: 'Berlin Hauptbahnhof',
+        start_iso: '2026-12-01T10:30:00+01:00',
+        end_iso: '2026-12-02T19:00:00+01:00'
+      };
+      expect(isClutterEvent(iceTrain)).assertFalse();
+    });
+
+    it('extracts accurate TripNeeds, lines, and calendar windows for all 5 mock profiles', 0, () => {
+      const munichGps: DeviceLocationInput = {
+        latitude: 48.1351,
+        longitude: 11.5820,
+        place_hint: 'Munich, Bavaria',
+        geofence_event: ''
+      };
+      const earlierLunch: CalendarEventInput = {
+        title: 'Team Lunch',
+        location: 'Bistro Schwabing',
+        start_iso: '2026-12-01T12:00:00+01:00',
+        end_iso: '2026-12-01T13:00:00+01:00'
+      };
+
+      const buildProfileReq = (profileId: string, ocrTexts: string[], includeEarlierNonTrip: boolean): SenseRequest => {
+        const profile: TripProfile | null = TripProfileService.byId(profileId);
+        expect(profile !== null).assertTrue();
+        const tripEvent: CalendarEventInput = (profile as TripProfile).eventFor();
+        const events: CalendarEventInput[] = includeEarlierNonTrip ? [earlierLunch, tripEvent] : [tripEvent];
+        return {
+          device_id: 'unit-test-device',
+          calendar_events: events,
+          ocr_texts: ocrTexts,
+          photos: [],
+          location: munichGps,
+          shared_items: [],
+          agent_memories: (profile as TripProfile).memories.slice(),
+          voice_prompt: '',
+          demo_preset: '',
+          fast_mock: false
+        };
+      };
+
+      // 1. Ski profile
+      const skiProfile: TripProfile = TripProfileService.byId('ski') as TripProfile;
+      const skiEvent: CalendarEventInput = skiProfile.eventFor();
+      const skiNeeds: TripNeeds = LocalNeedsService.extractFromRules(buildProfileReq('ski', [
+        'BOARDING PASS Flight LH123 HAM MUC Arrival Terminal 2 Friday, 18:30 Group booking: 4 travellers',
+        'BOOKING CONFIRMED Chalet St. Anton am Arlberg Austria Check-in Friday Check-out Monday 4 guests Ski room for 2 snowboards',
+        'Ski weekend Rental car: automatic only Pick up at Munich Airport Bring 2 snowboards + helmets Snow chains? winter tyres! Return Monday, 18:00'
+      ], true));
+      expect(skiNeeds.passengers).assertEqual(4);
+      expect(skiNeeds.automatic).assertTrue();
+      expect(skiNeeds.winter).assertTrue();
+      expect(skiNeeds.childSeat).assertFalse();
+      expect(skiNeeds.vehicleStyle).assertEqual('AWD SUV');
+      expect(skiNeeds.pickupPlace).assertEqual('Munich Airport T2');
+      expect(skiNeeds.destination).assertEqual('St. Anton am Arlberg');
+      expect(skiNeeds.crossBorderCountry).assertEqual('Austria');
+      expect(skiNeeds.luggage).assertContain('2 snowboards');
+      const skiLines: string = skiNeeds.toLines().join('\n');
+      expect(skiLines).assertContain('4 passengers');
+      expect(skiLines).assertContain('Vehicle preference: AWD SUV');
+      expect(skiLines).assertContain('Destination: St. Anton am Arlberg, Austria');
+      expect(skiLines).assertContain('Cross-border: Austria');
+      expect(skiLines).assertContain('Pickup: Munich Airport T2 at ');
+      const skiWindow: CalendarEventInput | null = skiNeeds.toCalendarWindow();
+      expect(skiWindow !== null).assertTrue();
+      if (skiWindow !== null) {
+        expect(skiWindow.location).assertEqual('Munich Airport T2');
+        expect(skiWindow.start_iso).assertEqual(skiEvent.start_iso);
+        expect(skiWindow.end_iso).assertEqual(skiEvent.end_iso);
+      }
+
+      // 2. Como profile
+      const comoNeeds: TripNeeds = LocalNeedsService.extractFromRules(buildProfileReq('como', [
+        'BOOKING CONFIRMED Villa Bellagio, Lake Como Italy Check-in Saturday Check-out Monday 2 guests Anniversary package',
+        'Anniversary trip Pick up at Munich Central Station Rental car: convertible if possible! 2 people, 2 weekend bags Drive over the Alps to Italy Return Monday, 19:00'
+      ], true));
+      expect(comoNeeds.passengers).assertEqual(2);
+      expect(comoNeeds.automatic).assertFalse();
+      expect(comoNeeds.winter).assertFalse();
+      expect(comoNeeds.childSeat).assertFalse();
+      expect(comoNeeds.vehicleStyle).assertEqual('convertible');
+      expect(comoNeeds.pickupPlace).assertEqual('Munich Central Station');
+      expect(comoNeeds.destination).assertEqual('Lake Como');
+      expect(comoNeeds.crossBorderCountry).assertEqual('Italy');
+      expect(comoNeeds.luggage).assertContain('2 weekend bags');
+      const comoLines: string = comoNeeds.toLines().join('\n');
+      expect(comoLines).assertContain('2 passengers');
+      expect(comoLines).assertContain('Vehicle preference: convertible');
+      expect(comoLines).assertContain('Destination: Lake Como, Italy');
+      expect(comoLines).assertContain('Cross-border: Italy');
+      expect(comoLines).assertContain('Pickup: Munich Central Station at ');
+
+      // 3. IKEA profile
+      const ikeaProfile: TripProfile = TripProfileService.byId('ikea') as TripProfile;
+      const ikeaEvent: CalendarEventInput = ikeaProfile.eventFor();
+      const ikeaNeeds: TripNeeds = LocalNeedsService.extractFromRules(buildProfileReq('ikea', [
+        'Click & Collect READY FOR PICK-UP IKEA Muenchen-Brunnthal Pick-up Saturday, 10:00 Order items PAX wardrobe 236 cm Sofa, 3 seats 14 moving boxes',
+        'Moving day Rental: cargo van (Sprinter size) 3 seats: me + 2 helpers Pick up at SIXT Munich East Return the van Saturday, 18:00 Manual gearbox is fine'
+      ], true));
+      expect(ikeaNeeds.passengers).assertEqual(3);
+      expect(ikeaNeeds.automatic).assertFalse();
+      expect(ikeaNeeds.winter).assertFalse();
+      expect(ikeaNeeds.childSeat).assertFalse();
+      expect(ikeaNeeds.vehicleStyle).assertEqual('cargo van (Sprinter)');
+      expect(ikeaNeeds.pickupPlace).assertEqual('SIXT Munich East');
+      expect(ikeaNeeds.destination).assertEqual('IKEA Brunnthal');
+      expect(ikeaNeeds.crossBorderCountry).assertEqual('');
+      expect(ikeaNeeds.luggage).assertContain('14 moving boxes');
+      expect(ikeaNeeds.luggage).assertContain('PAX wardrobe');
+      expect(ikeaNeeds.luggage).assertContain('sofa');
+      const ikeaLines: string = ikeaNeeds.toLines().join('\n');
+      expect(ikeaLines).assertContain('3 passengers');
+      expect(ikeaLines).assertContain('Vehicle preference: cargo van (Sprinter)');
+      expect(ikeaLines).assertContain('Pickup: SIXT Munich East at ');
+      const ikeaWindow: CalendarEventInput | null = ikeaNeeds.toCalendarWindow();
+      expect(ikeaWindow !== null).assertTrue();
+      if (ikeaWindow !== null) {
+        expect(ikeaWindow.location).assertEqual('SIXT Munich East');
+        expect(ikeaWindow.start_iso).assertEqual(ikeaEvent.start_iso);
+        expect(ikeaWindow.end_iso).assertEqual(ikeaEvent.end_iso);
+      }
+
+      // 4. Family profile (with OCR and without OCR)
+      const familyNeeds: TripNeeds = LocalNeedsService.extractFromRules(buildProfileReq('family', [
+        'BOARDING PASS Flight EW2034 HAM -> MUC Arrival Terminal 1 Sunday, 14:05 Family booking: 4 travellers 2 adults, 2 children (3 and 6)',
+        'BOOKING CONFIRMED Family apartment\nRiva del Garda\nLake Garda, Italy\n7 nights, check-in Sunday 2 adults + 2 children',
+        'Family holiday Rental car: automatic please 2 child seats (age 3 and 6)! 4 suitcases + stroller Pick up at Munich Airport Return next Sunday, 12:00'
+      ], true));
+      expect(familyNeeds.passengers).assertEqual(4);
+      expect(familyNeeds.automatic).assertTrue();
+      expect(familyNeeds.winter).assertFalse();
+      expect(familyNeeds.childSeat).assertTrue();
+      expect(familyNeeds.childSeatCount).assertEqual(2);
+      expect(familyNeeds.vehicleStyle).assertEqual('estate or minivan');
+      expect(familyNeeds.pickupPlace).assertEqual('Munich Airport T1');
+      expect(familyNeeds.destination).assertEqual('Riva del Garda');
+      expect(familyNeeds.crossBorderCountry).assertEqual('Italy');
+      expect(familyNeeds.luggage).assertContain('4 suitcases');
+      expect(familyNeeds.luggage).assertContain('stroller');
+      const familyLines: string = familyNeeds.toLines().join('\n');
+      expect(familyLines).assertContain('4 passengers');
+      expect(familyLines).assertContain('2 child seats needed');
+      expect(familyLines).assertContain('Vehicle preference: estate or minivan');
+      expect(familyLines).assertContain('Destination: Riva del Garda, Italy');
+      expect(familyLines).assertContain('Cross-border: Italy');
+      expect(familyLines).assertContain('Pickup: Munich Airport T1 at ');
+
+      const familyCalOnly: TripNeeds = LocalNeedsService.extractFromRules(buildProfileReq('family', [], false));
+      expect(familyCalOnly.passengers).assertEqual(4);
+      expect(familyCalOnly.destination).assertEqual('Lake Garda');
+      expect(familyCalOnly.crossBorderCountry).assertEqual('Italy');
+
+      // 5. Berlin profile
+      const berlinProfile: TripProfile = TripProfileService.byId('berlin') as TripProfile;
+      const berlinEvent: CalendarEventInput = berlinProfile.eventFor();
+      const berlinNeeds: TripNeeds = LocalNeedsService.extractFromRules(buildProfileReq('berlin', [
+        'TRAIN TICKET ICE 1007 Muenchen Hbf -> Berlin Hbf Tuesday, arrival 10:30 1 adult, 2nd class Car 7, seat 54',
+        'BOOKING CONFIRMED Hotel Berlin Mitte 1 guest, 1 night Check-in Tuesday Check-out Wednesday Client workshop at Potsdamer Platz Carry-on only'
+      ], true));
+      expect(berlinNeeds.passengers).assertEqual(1);
+      expect(berlinNeeds.automatic).assertFalse();
+      expect(berlinNeeds.winter).assertFalse();
+      expect(berlinNeeds.childSeat).assertFalse();
+      expect(berlinNeeds.vehicleStyle).assertEqual('electric');
+      expect(berlinNeeds.pickupPlace).assertEqual('Berlin Hauptbahnhof');
+      expect(berlinNeeds.destination).assertEqual('Berlin Mitte');
+      expect(berlinNeeds.crossBorderCountry).assertEqual('');
+      expect(berlinNeeds.luggage).assertContain('carry-on');
+      const berlinLines: string = berlinNeeds.toLines().join('\n');
+      expect(berlinLines).assertContain('1 passengers');
+      expect(berlinLines).assertContain('Vehicle preference: electric');
+      expect(berlinLines).assertContain('Pickup: Berlin Hauptbahnhof at ');
+      expect(berlinLines).assertContain('Destination: Berlin Mitte');
+      expect(berlinLines).assertContain('Luggage: carry-on');
+      const berlinWindow: CalendarEventInput | null = berlinNeeds.toCalendarWindow();
+      expect(berlinWindow !== null).assertTrue();
+      if (berlinWindow !== null) {
+        expect(berlinWindow.location).assertEqual('Berlin Hauptbahnhof');
+        expect(berlinWindow.start_iso).assertEqual(berlinEvent.start_iso);
+        expect(berlinWindow.end_iso).assertEqual(berlinEvent.end_iso);
       }
     });
 

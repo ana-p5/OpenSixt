@@ -1,7 +1,7 @@
 import { http } from '@kit.NetworkKit';
 import { ApiError, CancelRequest, CarSearchRequest, CarSearchResponse, HealthResponse, ConfirmRequest, CopilotRequest, HealRequest, SenseRequest, TripState } from './Types';
 
-const TIMEOUT_MS = 30000;
+const TIMEOUT_MS = 45000;
 
 export class TripApiError extends Error {
   status: number;

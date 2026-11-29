@@ -73,9 +73,12 @@ export class DemoDataService {
     return deleted;
   }
 
-  // Copies the bundled demo photos into the app sandbox (the save dialog
+  // Copies the bundled demo photos into the app sandbox asynchronously (the save dialog
   // needs file URIs) using the extension matching their actual magic bytes.
-  private static writeSandboxCopies(ctx: common.UIAbilityContext, names: string[]): SandboxPhotoCopy[] {
+  private static async writeSandboxCopies(
+    ctx: common.UIAbilityContext,
+    names: string[]
+  ): Promise<SandboxPhotoCopy[]> {
     const dir: string = `${ctx.filesDir}/demo`;
     const copies: SandboxPhotoCopy[] = [];
     try {
@@ -83,13 +86,19 @@ export class DemoDataService {
         fileIo.mkdirSync(dir);
       }
       for (const name of names) {
-        const bytes: Uint8Array = ctx.resourceManager.getRawFileContentSync(`demo/${name}.png`);
+        const bytes: Uint8Array = await ctx.resourceManager.getRawFileContent(`demo/${name}.png`);
         const ext: string = detectImageExtension(bytes);
         const path: string = `${dir}/${name}.${ext}`;
-        const file: fileIo.File =
-          fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
-        fileIo.writeSync(file.fd, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-        fileIo.closeSync(file);
+        let file: fileIo.File | null = null;
+        try {
+          file = await fileIo.open(
+            path,
+            fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC
+          );
+          await fileIo.write(file.fd, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+        } finally {
+          DemoDataService.closeQuietly(file);
+        }
         copies.push(new SandboxPhotoCopy(name, fileUri.getUriFromPath(path), ext));
       }
     } catch (err) {
@@ -101,12 +110,15 @@ export class DemoDataService {
   }
 
   // Shows the system "save to gallery" dialog for the demo photos and
-  // writes the confirmed ones. Returns how many photos were saved.
-  static async savePhotosToGallery(ctx: common.UIAbilityContext, names: string[]): Promise<number> {
+  // writes the confirmed ones. Returns the exact list of photo names that were saved.
+  static async savePhotosToGalleryDetailed(
+    ctx: common.UIAbilityContext,
+    names: string[]
+  ): Promise<string[]> {
     if (names.length === 0) {
-      return 0;
+      return [];
     }
-    const copies: SandboxPhotoCopy[] = DemoDataService.writeSandboxCopies(ctx, names);
+    const copies: SandboxPhotoCopy[] = await DemoDataService.writeSandboxCopies(ctx, names);
     const srcUris: string[] = [];
     const configs: photoAccessHelper.PhotoCreationConfig[] = [];
     for (const copy of copies) {
@@ -128,25 +140,35 @@ export class DemoDataService {
       p2Error(TAG, `save dialog failed: code=${e.code} msg=${e.message}`);
       throw new Error(`save dialog failed (${e.code})`);
     }
-    let saved: number = 0;
-    for (let i: number = 0; i < destUris.length && i < srcUris.length; i++) {
+    const savedNames: string[] = [];
+    for (let i: number = 0; i < destUris.length && i < copies.length; i++) {
+      if (destUris[i].length === 0) {
+        continue;
+      }
       let src: fileIo.File | null = null;
       let dest: fileIo.File | null = null;
       try {
-        src = fileIo.openSync(srcUris[i], fileIo.OpenMode.READ_ONLY);
+        src = fileIo.openSync(copies[i].uri, fileIo.OpenMode.READ_ONLY);
         dest = fileIo.openSync(destUris[i], fileIo.OpenMode.WRITE_ONLY);
         await fileIo.copyFile(src.fd, dest.fd);
-        saved += 1;
+        savedNames.push(copies[i].name);
       } catch (err) {
         const e: BusinessError = err as BusinessError;
-        p2Error(TAG, `saving demo photo ${i} failed: code=${e.code} msg=${e.message}`);
+        p2Error(TAG, `saving demo photo ${i} (${copies[i].name}) failed: code=${e.code} msg=${e.message}`);
       } finally {
         DemoDataService.closeQuietly(src);
         DemoDataService.closeQuietly(dest);
       }
     }
-    p2Info(TAG, `saved ${saved}/${names.length} demo photo(s) to the gallery`);
-    return saved;
+    p2Info(TAG, `saved ${savedNames.length}/${names.length} demo photo(s) to the gallery`);
+    return savedNames;
+  }
+
+  // Shows the system "save to gallery" dialog for the demo photos and
+  // writes the confirmed ones. Returns how many photos were saved.
+  static async savePhotosToGallery(ctx: common.UIAbilityContext, names: string[]): Promise<number> {
+    const savedNames: string[] = await DemoDataService.savePhotosToGalleryDetailed(ctx, names);
+    return savedNames.length;
   }
 
   private static closeQuietly(file: fileIo.File | null): void {

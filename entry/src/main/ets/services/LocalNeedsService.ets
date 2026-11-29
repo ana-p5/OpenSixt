@@ -21,8 +21,10 @@ export const NEEDS_SOURCE_RULES: string = 'rules';
 export class TripNeeds {
   passengers: number = 0; // 0 = unknown
   childSeat: boolean = false;
+  childSeatCount: number = 0;
   automatic: boolean = false;
   winter: boolean = false;
+  vehicleStyle: string = '';
   luggage: string = '';
   destination: string = '';
   crossBorderCountry: string = '';
@@ -39,7 +41,11 @@ export class TripNeeds {
       lines.push(`${this.passengers} passengers`);
     }
     if (this.childSeat) {
-      lines.push('Child seat needed');
+      if (this.childSeatCount > 1) {
+        lines.push(`${this.childSeatCount} child seats needed`);
+      } else {
+        lines.push('Child seat needed');
+      }
     }
     if (this.automatic) {
       lines.push('Automatic transmission only');
@@ -47,15 +53,23 @@ export class TripNeeds {
     if (this.winter) {
       lines.push('Winter conditions: snow, winter tyres');
     }
+    const styleText: string = this.vehicleStyle.trim();
+    if (styleText.length > 0) {
+      lines.push(`Vehicle preference: ${styleText}`);
+    }
     const luggageText: string = this.luggage.trim();
     if (luggageText.length > 0) {
       lines.push(`Luggage: ${luggageText}`);
     }
     const destText: string = this.destination.trim();
-    if (destText.length > 0) {
-      lines.push(`Destination: ${destText}`);
-    }
     const borderText: string = this.crossBorderCountry.trim();
+    if (destText.length > 0) {
+      if (borderText.length > 0 && !destText.toLowerCase().includes(borderText.toLowerCase())) {
+        lines.push(`Destination: ${destText}, ${borderText}`);
+      } else {
+        lines.push(`Destination: ${destText}`);
+      }
+    }
     if (borderText.length > 0) {
       lines.push(`Cross-border: ${borderText}`);
     }
@@ -97,6 +111,7 @@ export class TripNeeds {
       this.childSeat ||
       this.automatic ||
       this.winter ||
+      this.vehicleStyle.trim().length > 0 ||
       this.luggage.trim().length > 0 ||
       this.destination.trim().length > 0 ||
       this.crossBorderCountry.trim().length > 0 ||
@@ -112,13 +127,17 @@ export class TripNeeds {
       chips.push(`${this.passengers} people`);
     }
     if (this.childSeat) {
-      chips.push('Child seat');
+      chips.push(this.childSeatCount > 1 ? `${this.childSeatCount} child seats` : 'Child seat');
     }
     if (this.automatic) {
       chips.push('Automatic');
     }
     if (this.winter) {
       chips.push('Winter');
+    }
+    const styleText: string = this.vehicleStyle.trim();
+    if (styleText.length > 0) {
+      chips.push(styleText);
     }
     if (this.luggage.length > 0) {
       chips.push(this.luggage);
@@ -140,8 +159,10 @@ export class TripNeeds {
 interface CachedNeedsData {
   passengers?: number;
   childSeat?: boolean;
+  childSeatCount?: number;
   automatic?: boolean;
   winter?: boolean;
+  vehicleStyle?: string;
   luggage?: string;
   destination?: string;
   crossBorderCountry?: string;
@@ -158,6 +179,7 @@ interface RawNeeds {
   child_seat?: boolean;
   automatic?: boolean;
   winter?: boolean;
+  vehicle_style?: string;
   luggage?: string;
   destination?: string;
   cross_border_country?: string;
@@ -174,10 +196,132 @@ class Corpus {
 
 const COUNTRY_WORDS: string[][] = [
   ['austria', 'Austria'], ['österreich', 'Austria'], ['tirol', 'Austria'], ['arlberg', 'Austria'],
-  ['italy', 'Italy'], ['italia', 'Italy'], ['como', 'Italy'],
+  ['st\\. anton', 'Austria'],
+  ['italy', 'Italy'], ['italia', 'Italy'], ['como', 'Italy'], ['bellagio', 'Italy'],
+  ['riva del garda', 'Italy'], ['garda', 'Italy'],
   ['switzerland', 'Switzerland'], ['schweiz', 'Switzerland'],
   ['france', 'France'], ['czech', 'Czech Republic']
 ];
+
+const KNOWN_DESTINATIONS: string[][] = [
+  ['st\\.\\s*anton\\s+am\\s+arlberg', 'St. Anton am Arlberg'],
+  ['st\\.\\s*anton', 'St. Anton'],
+  ['riva\\s+del\\s+garda', 'Riva del Garda'],
+  ['lake\\s+garda', 'Lake Garda'],
+  ['lake\\s+como', 'Lake Como'],
+  ['bellagio', 'Bellagio, Lake Como'],
+  ['berlin\\s+mitte', 'Berlin Mitte']
+];
+
+const TRIP_EVENT_RE: RegExp = new RegExp(
+  '\\b(flight|airport|muc|train|ice|hotel|chalet|villa|ski|como|garda|ikea|move|berlin|workshop|holiday|trip|travel)\\b',
+  'i'
+);
+
+function isValidIsoTimestamp(value: string): boolean {
+  if (!new RegExp('^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}').test(value)) {
+    return false;
+  }
+  return !Number.isNaN(Date.parse(value));
+}
+
+function selectTripEvent(events: CalendarEventInput[]): CalendarEventInput | null {
+  if (events.length === 0) {
+    return null;
+  }
+  for (const ev of events) {
+    const combined: string = `${ev.title} ${ev.location}`;
+    if (TRIP_EVENT_RE.test(combined)) {
+      return ev;
+    }
+  }
+  return events[0];
+}
+
+function matchesCountryWord(text: string, pattern: string): boolean {
+  const re: RegExp = new RegExp(`(?:^|[^a-zäöüß])${pattern}(?:$|[^a-zäöüß])`, 'i');
+  return re.test(text);
+}
+
+function extractDestination(text: string): string {
+  for (const pair of KNOWN_DESTINATIONS) {
+    const re: RegExp = new RegExp(`(?:^|[^a-zäöüß])${pair[0]}(?:$|[^a-zäöüß])`, 'i');
+    if (re.test(text)) {
+      return pair[1];
+    }
+  }
+  const ikeaMatch: RegExpExecArray | null =
+    new RegExp('\\b(IKEA[ \\t]+[A-ZÄÖÜ][A-Za-zÄÖÜäöüß\\-]+)', 'i').exec(text);
+  if (ikeaMatch !== null) {
+    return cleanText(ikeaMatch[1]);
+  }
+  const destMatch: RegExpExecArray | null =
+    new RegExp('\\b(?:villa|chalet|hotel|apartment|airbnb)[ \\t]+(?:in[ \\t]+)?([A-ZÄÖÜ][A-Za-zÄÖÜäöüß.\\- ]{2,40})', 'i')
+      .exec(text);
+  if (destMatch !== null) {
+    let raw: string = destMatch[1].split('|')[0].split(',')[0].split('\n')[0];
+    raw = raw.replace(
+      new RegExp('\\s+(?:check-?in|check-?out|booking|austria|italy|germany|switzerland|france|arrival|free|click).*$', 'i'),
+      ''
+    );
+    return cleanText(raw);
+  }
+  return '';
+}
+
+function extractPickupPlace(text: string, tripEvent: CalendarEventInput | null, placeHint: string): string {
+  let explicitPickup: string = '';
+  const pickMatch: RegExpExecArray | null =
+    new RegExp('pick[- ]?up[ \\t]+at[ \\t]+([^\\n|,;•]+)', 'i').exec(text);
+  if (pickMatch !== null) {
+    const trimmed: string = pickMatch[1].replace(
+      new RegExp('\\s+(?:bring|rental|return|drive|snow|manual|check-?in|\\d+\\s+(?:people|seats|suitcases|guests)).*$', 'i'),
+      ''
+    );
+    explicitPickup = cleanText(trimmed);
+  }
+
+  const eventLocation: string = tripEvent !== null ? cleanText(tripEvent.location) : '';
+
+  if (explicitPickup.length > 0) {
+    if (eventLocation.length > 0 && eventLocation.toLowerCase().includes(explicitPickup.toLowerCase())) {
+      return eventLocation;
+    }
+    return explicitPickup;
+  }
+  if (eventLocation.length > 0) {
+    return eventLocation;
+  }
+  if (new RegExp('munich airport|\\bmuc\\b|flughafen münchen', 'i').test(text)) {
+    return 'Munich Airport (MUC)';
+  }
+  if (placeHint.length > 0) {
+    return placeHint;
+  }
+  return '';
+}
+
+function extractVehicleStyle(text: string): string {
+  if (new RegExp('cargo\\s+van|sprinter|moving\\s+van|transporter', 'i').test(text)) {
+    return 'cargo van (Sprinter)';
+  }
+  if (new RegExp('\\bikea\\b', 'i').test(text) && new RegExp('\\bmov(?:e|ing)\\b', 'i').test(text)) {
+    return 'cargo van (Sprinter)';
+  }
+  if (new RegExp('convertible|cabrio|open-top', 'i').test(text)) {
+    return 'convertible';
+  }
+  if (new RegExp('\\belectric\\b|\\bev\\b', 'i').test(text)) {
+    return 'electric';
+  }
+  if (new RegExp('\\bawd\\b|\\bsuv\\b', 'i').test(text)) {
+    return 'AWD SUV';
+  }
+  if (new RegExp('\\bminivan\\b|\\bestate\\b', 'i').test(text)) {
+    return 'estate or minivan';
+  }
+  return '';
+}
 
 function firstMatchNumber(text: string, pattern: string): number {
   const re: RegExp = new RegExp(pattern, 'gi');
@@ -252,8 +396,10 @@ export class LocalNeedsService {
       const payload: CachedNeedsData = {
         passengers: needs.passengers,
         childSeat: needs.childSeat,
+        childSeatCount: needs.childSeatCount,
         automatic: needs.automatic,
         winter: needs.winter,
+        vehicleStyle: needs.vehicleStyle,
         luggage: needs.luggage,
         destination: needs.destination,
         crossBorderCountry: needs.crossBorderCountry,
@@ -294,8 +440,13 @@ export class LocalNeedsService {
         needs.passengers = Math.round(parsed.passengers);
       }
       needs.childSeat = parsed.childSeat === true;
+      if (typeof parsed.childSeatCount === 'number' && parsed.childSeatCount > 0 && parsed.childSeatCount < 10) {
+        needs.childSeatCount = Math.round(parsed.childSeatCount);
+        needs.childSeat = true;
+      }
       needs.automatic = parsed.automatic === true;
       needs.winter = parsed.winter === true;
+      needs.vehicleStyle = cleanText(parsed.vehicleStyle);
       needs.luggage = cleanText(parsed.luggage);
       needs.destination = cleanText(parsed.destination);
       needs.crossBorderCountry = cleanText(parsed.crossBorderCountry);
@@ -340,6 +491,10 @@ export class LocalNeedsService {
       p2Warn(TAG, `loadCachedMemories failed: code=${bizErr.code} msg=${bizErr.message}`);
       return [];
     }
+  }
+
+  static extractFromRules(req: SenseRequest): TripNeeds {
+    return LocalNeedsService.extractWithRules(buildCorpus(req));
   }
 
   static async extract(req: SenseRequest): Promise<TripNeeds> {
@@ -390,9 +545,10 @@ export class LocalNeedsService {
     return 'You help plan a rental car. Read the notes and reply with ONLY one JSON object, ' +
       'no other text, with exactly these keys: ' +
       '{"passengers": number (0 if unknown), "child_seat": true or false, "automatic": true or false, ' +
-      '"winter": true or false, "luggage": "short text", "destination": "place", ' +
+      '"winter": true or false, "vehicle_style": "cargo van (Sprinter), convertible, electric, AWD SUV, estate or minivan, or empty", ' +
+      '"luggage": "short text", "destination": "place", ' +
       '"cross_border_country": "country name or empty", "pickup_place": "place", ' +
-      '"pickup_time": "date and time", "return_time": "date and time"}\n' +
+      '"pickup_time": "ISO-8601 date-time or empty", "return_time": "ISO-8601 date-time or empty"}\n' +
       'Notes:\n' + notes;
   }
 
@@ -456,19 +612,23 @@ export class LocalNeedsService {
     }
   }
 
-  // LLM values win where it gave one; rule values remain as the fallback.
+  // LLM values win where it gave one; rule-verified flags and exact ISO timestamps are preserved.
   private static overlay(needs: TripNeeds, raw: RawNeeds): void {
     if (typeof raw.passengers === 'number' && raw.passengers > 0 && raw.passengers < 10) {
       needs.passengers = Math.round(raw.passengers);
     }
-    if (typeof raw.child_seat === 'boolean') {
-      needs.childSeat = raw.child_seat;
+    if (raw.child_seat === true) {
+      needs.childSeat = true;
     }
-    if (typeof raw.automatic === 'boolean') {
-      needs.automatic = raw.automatic;
+    if (raw.automatic === true) {
+      needs.automatic = true;
     }
-    if (typeof raw.winter === 'boolean') {
-      needs.winter = raw.winter;
+    if (raw.winter === true) {
+      needs.winter = true;
+    }
+    const vehicleStyle: string = cleanText(raw.vehicle_style);
+    if (vehicleStyle.length > 0) {
+      needs.vehicleStyle = vehicleStyle;
     }
     const luggage: string = cleanText(raw.luggage);
     if (luggage.length > 0) {
@@ -487,11 +647,11 @@ export class LocalNeedsService {
       needs.pickupPlace = pickupPlace;
     }
     const pickupTime: string = cleanText(raw.pickup_time);
-    if (pickupTime.length > 0) {
+    if (pickupTime.length > 0 && isValidIsoTimestamp(pickupTime)) {
       needs.pickupTime = pickupTime;
     }
     const returnTime: string = cleanText(raw.return_time);
-    if (returnTime.length > 0) {
+    if (returnTime.length > 0 && isValidIsoTimestamp(returnTime)) {
       needs.returnTime = returnTime;
     }
   }
@@ -501,48 +661,71 @@ export class LocalNeedsService {
   private static extractWithRules(corpus: Corpus): TripNeeds {
     const needs: TripNeeds = new TripNeeds();
     const text: string = corpus.lines.join('\n');
-    const lower: string = text.toLowerCase();
 
-    needs.passengers = firstMatchNumber(text,
-      '(\\d+)\\s*(?:passengers|passagiere|travellers|travelers|guests|people|persons|friends|pax|adults|personen|gäste|freunde)');
+    const explicitPax: number = firstMatchNumber(text,
+      '(\\d+)\\s*(?:passengers?|passagiere?|travellers?|travelers?|guests?|people|persons?|friends?|pax|personen|gäste|freunde)\\b');
+    const adultsCount: number = firstMatchNumber(text, '(\\d+)\\s*adults?\\b');
+    const kidsCount: number = firstMatchNumber(text, '(\\d+)\\s*(?:kids?|children|kinder)\\b');
+    const familySum: number = (adultsCount + kidsCount) < 10 ? (adultsCount + kidsCount) : 0;
+    const helpersCount: number = firstMatchNumber(text, '(?:me\\s*\\+\\s*)?(\\d+)\\s*helpers?\\b');
+    const helpersTotal: number = helpersCount > 0 && (helpersCount + 1) < 10 ? helpersCount + 1 : 0;
+    const seatsCount: number = firstMatchNumber(text, '(\\d+)\\s*seats?\\b');
+    needs.passengers = Math.max(explicitPax, familySum, helpersTotal, seatsCount);
+
     needs.childSeat = new RegExp('\\b(child|children|kid|kids|baby|toddler|kinder|kind|kindersitz)\\b', 'i')
       .test(text);
+    const childSeatCount: number = firstMatchNumber(text, '(\\d+)\\s*(?:child\\s*seats?|kindersitze?)\\b');
+    if (childSeatCount > 0) {
+      needs.childSeat = true;
+      needs.childSeatCount = childSeatCount;
+    }
     needs.automatic = new RegExp('automatic|automatik|no manual', 'i').test(text);
     needs.winter = new RegExp('\\b(ski|snow|snowboards?|winter|chains|schnee)\\b', 'i').test(text);
+    needs.vehicleStyle = extractVehicleStyle(text);
 
     const luggage: string[] = [];
-    const luggageRe: RegExp = new RegExp('(\\d+)\\s*(snowboards?|skis|suitcases?|bags|bikes?|koffer)', 'gi');
+    const luggageRe: RegExp = new RegExp(
+      '(\\d+)\\s+((?:(?!(?:and|or|for|with|in|at|to|of|the|a|an|my|our|days?|nights?|adults?|kids?|guests?|people|friends?|seats?|child)\\b)[a-z]+\\s+)?(?:snowboards?|skis|suitcases?|bags?|moving\\s+boxes|boxes|bikes?|koffer))\\b',
+      'gi'
+    );
     let m: RegExpExecArray | null = luggageRe.exec(text);
     while (m !== null) {
-      const item: string = `${m[1]} ${m[2].toLowerCase()}`;
+      const item: string = `${m[1]} ${cleanText(m[2]).toLowerCase()}`;
       if (!luggage.includes(item)) {
         luggage.push(item);
       }
       m = luggageRe.exec(text);
     }
+    if (new RegExp('\\bpax\\s+wardrobe\\b', 'i').test(text)) {
+      luggage.push('PAX wardrobe');
+    } else if (new RegExp('\\bwardrobe\\b', 'i').test(text)) {
+      luggage.push('wardrobe');
+    }
+    if (new RegExp('\\bsofa\\b', 'i').test(text)) {
+      luggage.push('sofa');
+    }
+    if (new RegExp('\\bstroller\\b|\\bbuggy\\b', 'i').test(text)) {
+      luggage.push('stroller');
+    }
+    if (new RegExp('\\bcarry-?on\\b', 'i').test(text)) {
+      luggage.push('carry-on');
+    }
     needs.luggage = luggage.join(', ');
 
     for (const pair of COUNTRY_WORDS) {
-      if (lower.includes(pair[0])) {
+      if (matchesCountryWord(text, pair[0])) {
         needs.crossBorderCountry = pair[1];
         break;
       }
     }
 
-    const destMatch: RegExpExecArray | null =
-      new RegExp('(?:chalet|hotel|apartment|airbnb)\\s+(?:in\\s+)?([A-ZÄÖÜ][\\w.\\- ]{2,40})', 'i').exec(text);
-    if (destMatch !== null) {
-      needs.destination = cleanText(destMatch[1].split('|')[0]);
-    }
+    needs.destination = extractDestination(text);
 
-    if (new RegExp('munich airport|\\bmuc\\b|flughafen münchen', 'i').test(text)) {
-      needs.pickupPlace = 'Munich Airport (MUC)';
-    } else if (corpus.placeHint.length > 0) {
-      needs.pickupPlace = corpus.placeHint;
-    }
-    if (corpus.events.length > 0) {
-      needs.pickupTime = corpus.events[0].start_iso;
-      needs.returnTime = corpus.events[0].end_iso;
+    const tripEvent: CalendarEventInput | null = selectTripEvent(corpus.events);
+    needs.pickupPlace = extractPickupPlace(text, tripEvent, corpus.placeHint);
+    if (tripEvent !== null) {
+      needs.pickupTime = tripEvent.start_iso;
+      needs.returnTime = tripEvent.end_iso;
     }
     needs.source = NEEDS_SOURCE_RULES;
     p2Info(TAG, `rules extracted: ${needs.toChips().join(' | ')}`);

@@ -149,7 +149,7 @@ export class CalendarService {
     const events: CalendarEventInput[] = demoCalendarEvents();
     let written: number = 0;
     for (const ev of events) {
-      const ok: boolean = await CalendarService.writeBack(ctx, ev);
+      const ok: boolean = await CalendarService.writeBack(ctx, ev, false);
       if (ok) {
         written += 1;
       }
@@ -159,7 +159,12 @@ export class CalendarService {
   }
 
   // Writes a CalendarEventInput into the default HarmonyOS Calendar.
-  static async writeBack(ctx: common.Context, event: CalendarEventInput): Promise<boolean> {
+  // Pass trackAsRental=false for non-rental seed/profile events so lastRentalEventId stays clean.
+  static async writeBack(
+    ctx: common.Context,
+    event: CalendarEventInput,
+    trackAsRental: boolean = true
+  ): Promise<boolean> {
     try {
       const hasWrite: boolean = PermissionService.isGranted('ohos.permission.WRITE_CALENDAR') ||
         await PermissionService.ensurePermissions(CALENDAR_PERMISSIONS);
@@ -187,10 +192,10 @@ export class CalendarService {
         reminderTime: [30]
       };
       const eventId: number = await calendar.addEvent(nativeEvent);
-      if (eventId >= 0) {
+      if (trackAsRental && eventId >= 0) {
         CalendarService.lastRentalEventId = eventId;
       }
-      p2Info(TAG, `writeBack succeeded: eventId=${eventId} title="${event.title}"`);
+      p2Info(TAG, `writeBack succeeded: eventId=${eventId} track=${trackAsRental} title="${event.title}"`);
       return eventId >= 0;
     } catch (err) {
       const bizErr: BusinessError = err as BusinessError;
