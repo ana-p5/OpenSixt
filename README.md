@@ -180,9 +180,9 @@ When testing with `fast_mock: false` against the live SIXT Stage MCP, always can
 
 ---
 
-## Development Platform Issues
+## Development Platform Issues & What Worked Well
 
-In line with the hackathon submission rubric, below are concrete HarmonyOS / DevEco tooling and platform issues encountered during development and how we addressed them:
+In line with the hackathon submission rubric, below are concrete HarmonyOS / DevEco tooling and platform issues encountered during development, how we addressed them, and what worked well:
 
 1. **`ohpm install` hangs / times out over IPv6:** On venue Wi-Fi where IPv6 routing was blackholed, Node.js preferred IPv6 AAAA records for the `ohpm` registry and timed out repeatedly. **Workaround:** Prefix builds with `NODE_OPTIONS=--dns-result-order=ipv4first`.
 2. **API 20 Interactive Widget (`LiveForm`) overflow fails on DevEco emulator (error `801`):** Calling `formProvider.requestOverflow` on the DevEco Studio Phone emulator returns BusinessError `801` (capability unsupported). **Workaround:** Catch `801` cleanly and run an in-card fallback animation while preserving true out-of-frame overflow on supported devices.
@@ -191,3 +191,12 @@ In line with the hackathon submission rubric, below are concrete HarmonyOS / Dev
 5. **`CoreSpeechKit` and `DataAugmentationKit` (`localChatModel`) emulator availability:** DevEco emulators lack system support for `SystemCapability.DataAugmentation.LocalChatModel` and hardware speech pipelines. **Workaround:** Guard all calls with `canIUse(...)` and runtime `try/catch`, automatically falling back to transparent EN/DE keyword rules for needs extraction and quick-action chips / text input for Co-Pilot.
 6. **`devecocli` regional restrictions outside mainland China:** Commands including `devecocli auth login`, `devecocli signature generate`, `devecocli check compat`, and `devecocli emulator geolocation/sensor` are region-restricted and fail outside mainland China. **Workaround:** Generate debug signing profiles in DevEco Studio GUI and provide transparent in-app demo controls for sensor/geofence/flight-delay testing on emulators.
 7. **Git auto-merge duplicate JSON5 keys in `module.json5`:** Merging two feature branches that added `requestPermissions` at different positions produced a syntactically valid-looking file with two `requestPermissions` keys. **Workaround:** Added explicit duplicate-key JSON/JSON5 validation to branch integration checks.
+8. **Application signing issues:** Setting up and maintaining application signing across the team caused repeated friction (machine-local signing configs, restricted CLI signing outside mainland China, and permission/ACL constraints on auto-signed debug builds). **Workaround:** Kept signing material local and out of git (`signingConfigs` configured per machine in DevEco Studio) and coordinated signed builds on machines with working signing profiles.
+9. **Cross-platform team development (Linux vs. macOS):** Developing on different machines created workflow friction because one developer was on Linux while another was on macOS, leading to mismatched toolchain availability (DevEco Studio, HarmonyOS SDK, `hvigorw`/`codelinter`, and emulator access) across contributors. **Workaround:** Split work by branch and ran static contract/ArkTS/JSON5 checks on Linux while delegating `hvigorw`/`devecocli` builds, linting, and emulator/device verification to macOS build hosts.
+
+### What Worked Well
+
+- **CLI-driven build, lint, and emulator verification (`devecocli` + `hdc` + `hilog`):** On macOS DevEco hosts, `devecocli build`, `devecocli check lint`, `devecocli run`, `devecocli ui` (layout tree, clicks, screenshots), and `hilog` enabled fast, repeatable terminal and AI-agent verification loops without driving the IDE GUI.
+- **First-party `@kit.*` SDK breadth and strict ArkTS typing:** Native kits (`CalendarKit`, `MediaLibraryKit` + `CoreVisionKit` on-device OCR, `LocationKit`, `FormKit`, `BackgroundTasksKit`, `NotificationKit`, `SensorServiceKit`, `ShareKit`) are cleanly typed and integrated out of the box, and strict ArkTS caught DTO/contract mismatches at compile time.
+- **FormKit widgets + background `call` handoff:** Starting the full `TripPlanner` from the One Tap home-screen widget via FormKit `call` events (`EntryAbility.callee`) worked cleanly once cross-process `ArkData` cache eviction was in place, keeping widget and app states synchronized.
+- **Built-in system symbols and layered app icons:** Using HarmonyOS system symbols (`$r('sys.symbol.*')`) and layered icons allowed consistent, native-looking UI across the main app and widgets without external icon dependencies.
