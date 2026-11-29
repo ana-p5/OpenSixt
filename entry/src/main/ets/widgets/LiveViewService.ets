@@ -20,6 +20,11 @@ const KEY_LAST_DATA = 'last_data';
 const KEY_SEQUENCE = 'sequence';
 const ERR_BAD_SEQUENCE = 1003500011;
 
+// Live View is switched off for now (team decision, 2026-11-29): the One Tap widget and the app
+// are the only trip surfaces until they stay in sync. Every start/update request stops a Live
+// View that is still showing instead. Set to true to bring it back.
+export const LIVE_VIEW_ENABLED: boolean = false;
+
 export class LiveViewResult {
   ok: boolean = false;
   message: string = '';
@@ -61,6 +66,10 @@ export class LiveViewService {
   }
 
   private static async startOrUpdateNow(ctx: common.Context, data: LiveViewData): Promise<LiveViewResult> {
+    if (!LIVE_VIEW_ENABLED) {
+      await LiveViewService.stopNow(ctx);
+      return new LiveViewResult(false, 'Live View is turned off in this build.');
+    }
     if (!data.active) {
       await LiveViewService.stopNow(ctx);
       return new LiveViewResult(true, 'Live View not active for this trip; stopped.');
