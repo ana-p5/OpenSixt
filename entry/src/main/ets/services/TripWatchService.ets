@@ -18,28 +18,22 @@ const WATCH_PREFS_NAME: string = 'sixt_trip_watch';
 const KEY_WATCH_STATE: string = 'watch_state_json';
 const WORK_ID_TRIP_WATCH: number = 6101;
 const WORK_ABILITY_NAME: string = 'TripWatchWorkAbility';
-const DEFAULT_BUNDLE_NAME: string = 'com.example.opensixt';
 const WORK_MIN_CYCLE_MS: number = 20 * 60 * 1000; // HarmonyOS WorkScheduler minimum deferred repeat cycle (20 min)
-const DEFAULT_FOREGROUND_POLL_MS: number = 45 * 1000; // 45s foreground watchdog interval for responsive demos
+const DEFAULT_FOREGROUND_POLL_MS: number = 45 * 1000; // 45s foreground watchdog interval
 const HTTP_TIMEOUT_MS: number = 10000;
 const FLIGHT_SHIFT_THRESHOLD_MIN: number = 20;
 const FLIGHT_DELAY_THRESHOLD_MIN: number = 25;
 const SEVERE_WIND_KMH: number = 50;
-
-// Default St. Anton am Arlberg coordinates (matches alpine_ski demo trip)
-const DEFAULT_DEST_LAT: number = 47.1296;
-const DEFAULT_DEST_LON: number = 10.2682;
-const DEFAULT_DEST_NAME: string = 'St. Anton am Arlberg';
 
 export type HealTriggerListener = (healReq: HealRequest, report: WatchCheckReport) => void;
 
 export class TripWatchConfig {
   sessionId: string = '';
   flightCode: string = '';            // e.g. "LH123" (auto-extracted from calendar if empty)
-  destinationName: string = DEFAULT_DEST_NAME;
-  destinationLat: number = DEFAULT_DEST_LAT;
-  destinationLon: number = DEFAULT_DEST_LON;
-  baselineTempC: number = 5.0;
+  destinationName: string = '';
+  destinationLat: number = Number.NaN;
+  destinationLon: number = Number.NaN;
+  baselineTempC: number = Number.NaN;
   baselineIsWinter: boolean = false;
   pollIntervalMs: number = DEFAULT_FOREGROUND_POLL_MS;
 }
@@ -59,8 +53,8 @@ export class FlightStatusSnapshot {
   flightCode: string = '';
   status: string = 'unknown';         // "scheduled" | "active" | "delayed" | "cancelled" | "unknown"
   delayMinutes: number = 0;
-  source: string = 'unconfigured';    // "aviationstack" | "calendar_shift" | "simulated" | "unconfigured"
-  simulated: boolean = true;
+  source: string = 'unconfigured';    // "aviationstack" | "calendar_shift" | "unconfigured"
+  simulated: boolean = false;
 }
 
 export class WatchCheckReport {
@@ -77,9 +71,9 @@ interface PersistedWatchState {
   sessionId?: string;
   flightCode?: string;
   destinationName?: string;
-  destinationLat?: number;
-  destinationLon?: number;
-  baselineTempC?: number;
+  destinationLat?: number | null;
+  destinationLon?: number | null;
+  baselineTempC?: number | null;
   baselineIsWinter?: boolean;
   pollIntervalMs?: number;
   baselineFlightStartMs?: number;
@@ -173,7 +167,7 @@ function findPrimaryFlightEvent(events: CalendarEventInput[], flightCode: string
   }
   for (const ev of events) {
     const lower: string = `${ev.title} ${ev.location}`.toLowerCase();
-    if (lower.includes('flight') || lower.includes('airport') || lower.includes('muc') ||
+    if (lower.includes('flight') || lower.includes('airport') ||
       extractFlightCode(ev.title).length > 0) {
       return ev;
     }
@@ -183,12 +177,11 @@ function findPrimaryFlightEvent(events: CalendarEventInput[], flightCode: string
 
 // Proactive Trip Watchdog ("cron") for HarmonyOS NEXT:
 // - Schedules a real @kit.BackgroundTasksKit WorkScheduler deferred task (20m OS cycle)
-// - Runs a foreground polling timer (45s default) for live demo responsiveness
+// - Runs a foreground polling timer (45s default)
 // - Monitors 3 signals:
 //   1. REAL live Open-Meteo weather at destination (free, zero API key)
 //   2. REAL on-device @kit.CalendarKit flight time shift detection
 //   3. Optional free-tier Aviationstack flight status API (runtime key, never committed)
-//      with clearly labeled simulated fallback / manual demo triggers
 export class TripWatchService {
   private static config: TripWatchConfig = new TripWatchConfig();
   private static listener: HealTriggerListener | null = null;
@@ -205,7 +198,7 @@ export class TripWatchService {
     TripWatchService.flightApiKey = apiKey.trim();
     p2Info(TAG, TripWatchService.flightApiKey.length > 0
       ? 'Runtime flight status API key configured'
-      : 'Runtime flight status API key cleared (using Calendar shift + mock fallback)');
+      : 'Runtime flight status API key cleared (using Calendar shift watch)');
   }
 
   static hasFlightApiKey(): boolean {
@@ -215,14 +208,12 @@ export class TripWatchService {
   // Convenience helper: builds TripWatchConfig directly from a staged/confirmed TripState.
   static configFromTrip(
     trip: TripState,
-    destLat: number = DEFAULT_DEST_LAT,
-    destLon: number = DEFAULT_DEST_LON
+    destLat: number = Number.NaN,
+    destLon: number = Number.NaN
   ): TripWatchConfig {
     const cfg: TripWatchConfig = new TripWatchConfig();
     cfg.sessionId = trip.session_id;
-    cfg.destinationName = trip.world.destination_name.length > 0
-      ? trip.world.destination_name
-      : DEFAULT_DEST_NAME;
+    cfg.destinationName = trip.world.destination_name;
     cfg.destinationLat = destLat;
     cfg.destinationLon = destLon;
     cfg.baselineTempC = trip.world.temp_min_c;
@@ -297,6 +288,11 @@ export class TripWatchService {
   static registerWorkScheduler(ctx?: common.Context): boolean {
     try {
       const bundleName: string = TripWatchService.resolveBundleName(ctx);
+      if (bundleName.length === 0) {
+        TripWatchService.workSchedulerRegistered = false;
+        p2Warn(TAG, 'workScheduler.startWork skipped: missing bundleName');
+        return false;
+      }
       const workInfo: workScheduler.WorkInfo = {
         workId: WORK_ID_TRIP_WATCH,
         bundleName: bundleName,
@@ -321,6 +317,10 @@ export class TripWatchService {
   static cancelWorkScheduler(ctx?: common.Context): void {
     try {
       const bundleName: string = TripWatchService.resolveBundleName(ctx);
+      if (bundleName.length === 0) {
+        p2Warn(TAG, 'workScheduler.stopWork skipped: missing bundleName');
+        return;
+      }
       const workInfo: workScheduler.WorkInfo = {
         workId: WORK_ID_TRIP_WATCH,
         bundleName: bundleName,
@@ -407,15 +407,20 @@ export class TripWatchService {
     const notes: string[] = [];
 
     // 1. Live Open-Meteo weather check (real HTTP via @kit.NetworkKit, zero API key)
-    const weather: WeatherSnapshot | null = await TripWatchService.fetchLiveWeather(
-      cfg.destinationLat,
-      cfg.destinationLon
-    );
-    report.weather = weather;
-    if (weather !== null) {
-      notes.push(`weather=${weather.label} ${weather.temperatureC.toFixed(1)}C wind=${weather.windSpeedKmh.toFixed(0)}km/h`);
+    let weather: WeatherSnapshot | null = null;
+    if (Number.isFinite(cfg.destinationLat) && Number.isFinite(cfg.destinationLon)) {
+      weather = await TripWatchService.fetchLiveWeather(
+        cfg.destinationLat,
+        cfg.destinationLon
+      );
+      report.weather = weather;
+      if (weather !== null) {
+        notes.push(`weather=${weather.label} ${weather.temperatureC.toFixed(1)}C wind=${weather.windSpeedKmh.toFixed(0)}km/h`);
+      } else {
+        notes.push('weather=unavailable');
+      }
     } else {
-      notes.push('weather=unavailable');
+      notes.push('weather=skipped(no-coords)');
     }
 
     // 2. On-device Calendar flight-shift check via @kit.CalendarKit
@@ -468,10 +473,11 @@ export class TripWatchService {
         detail: `${codeLabel} shifted +${shiftMin}m in HarmonyOS Calendar`
       };
     } else if (weather !== null && TripWatchService.shouldTriggerWeatherHeal(weather, cfg)) {
+      const destSuffix: string = cfg.destinationName.length > 0 ? ` at ${cfg.destinationName}` : '';
       healReq = {
         session_id: cfg.sessionId,
         trigger: 'weather_alert',
-        detail: `${weather.label} (${weather.temperatureC.toFixed(1)}°C, ${weather.windSpeedKmh.toFixed(0)} km/h) at ${cfg.destinationName}`
+        detail: `${weather.label} (${weather.temperatureC.toFixed(1)}°C, ${weather.windSpeedKmh.toFixed(0)} km/h)${destSuffix}`
       };
     }
 
@@ -489,6 +495,10 @@ export class TripWatchService {
 
   // Queries Open-Meteo (free, no API key) via @kit.NetworkKit http.createHttp().
   static async fetchLiveWeather(latitude: number, longitude: number): Promise<WeatherSnapshot | null> {
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+      p2Warn(TAG, 'Open-Meteo fetch skipped: missing destination coordinates');
+      return null;
+    }
     const httpReq: http.HttpRequest = http.createHttp();
     const url: string = `https://api.open-meteo.com/v1/forecast?latitude=${latitude.toFixed(4)}` +
       `&longitude=${longitude.toFixed(4)}&current=temperature_2m,wind_speed_10m,weather_code`;
@@ -586,7 +596,8 @@ export class TripWatchService {
     if (!cfg.baselineIsWinter && weather.winter) {
       return true;
     }
-    if (cfg.baselineTempC - weather.temperatureC >= 8.0 && weather.temperatureC <= 2.0) {
+    if (Number.isFinite(cfg.baselineTempC) && cfg.baselineTempC - weather.temperatureC >= 8.0 &&
+      weather.temperatureC <= 2.0) {
       return true;
     }
     return false;
@@ -598,16 +609,6 @@ export class TripWatchService {
       return;
     }
     const calRes: ContextResult<CalendarEventInput[]> = await CalendarService.readUpcoming(resolved, 14);
-    if (calRes.simulated) {
-      // Do not lock a real calendar baseline against fixture fallback events.
-      TripWatchService.baselineFlightStartMs = -1;
-      TripWatchService.baselineFlightTitle = '';
-      if (TripWatchService.config.flightCode.length === 0 && calRes.value.length > 0) {
-        TripWatchService.config.flightCode = extractFlightCode(calRes.value[0].title);
-      }
-      TripWatchService.persistState(resolved);
-      return;
-    }
 
     const flightEv: CalendarEventInput | null = findPrimaryFlightEvent(
       calRes.value,
@@ -637,9 +638,6 @@ export class TripWatchService {
       return 0;
     }
     const calRes: ContextResult<CalendarEventInput[]> = await CalendarService.readUpcoming(resolved, 14);
-    if (calRes.simulated) {
-      return 0;
-    }
     const flightEv: CalendarEventInput | null = findPrimaryFlightEvent(
       calRes.value,
       TripWatchService.config.flightCode
@@ -723,12 +721,16 @@ export class TripWatchService {
       const cfg: TripWatchConfig = new TripWatchConfig();
       cfg.sessionId = sessionId;
       cfg.flightCode = typeof parsed.flightCode === 'string' ? parsed.flightCode : '';
-      cfg.destinationName = (typeof parsed.destinationName === 'string' && parsed.destinationName.length > 0)
-        ? parsed.destinationName
-        : DEFAULT_DEST_NAME;
-      cfg.destinationLat = typeof parsed.destinationLat === 'number' ? parsed.destinationLat : DEFAULT_DEST_LAT;
-      cfg.destinationLon = typeof parsed.destinationLon === 'number' ? parsed.destinationLon : DEFAULT_DEST_LON;
-      cfg.baselineTempC = typeof parsed.baselineTempC === 'number' ? parsed.baselineTempC : 5.0;
+      cfg.destinationName = typeof parsed.destinationName === 'string' ? parsed.destinationName : '';
+      cfg.destinationLat = (typeof parsed.destinationLat === 'number' && Number.isFinite(parsed.destinationLat))
+        ? parsed.destinationLat
+        : Number.NaN;
+      cfg.destinationLon = (typeof parsed.destinationLon === 'number' && Number.isFinite(parsed.destinationLon))
+        ? parsed.destinationLon
+        : Number.NaN;
+      cfg.baselineTempC = (typeof parsed.baselineTempC === 'number' && Number.isFinite(parsed.baselineTempC))
+        ? parsed.baselineTempC
+        : Number.NaN;
       cfg.baselineIsWinter = parsed.baselineIsWinter === true;
       cfg.pollIntervalMs = (typeof parsed.pollIntervalMs === 'number' && parsed.pollIntervalMs >= 5000)
         ? parsed.pollIntervalMs
@@ -775,6 +777,6 @@ export class TripWatchService {
     if (ctx !== undefined && ctx.applicationInfo !== undefined && ctx.applicationInfo.name.length > 0) {
       return ctx.applicationInfo.name;
     }
-    return DEFAULT_BUNDLE_NAME;
+    return '';
   }
 }

@@ -325,7 +325,7 @@ export class VoiceCoPilotService {
       return VoiceCoPilotService.asrEngine;
     }
 
-    // Prefer English (en-US) for SIXT voice commands; fall back to zh-CN if en-US model is absent.
+    // Require English (en-US) speech recognition for SIXT voice commands.
     const enEngine: speechRecognizer.SpeechRecognitionEngine | null =
       await VoiceCoPilotService.tryCreateAsrEngine('en-US', '');
     if (enEngine !== null) {
@@ -333,13 +333,7 @@ export class VoiceCoPilotService {
       return enEngine;
     }
 
-    const zhEngine: speechRecognizer.SpeechRecognitionEngine | null =
-      await VoiceCoPilotService.tryCreateAsrEngine('zh-CN', 'CN');
-    if (zhEngine !== null) {
-      VoiceCoPilotService.asrEngine = zhEngine;
-      return zhEngine;
-    }
-
+    p2Warn(TAG, 'CoreSpeechKit en-US ASR engine unavailable on this device');
     return null;
   }
 
@@ -375,12 +369,12 @@ export class VoiceCoPilotService {
       return true;
     }
 
-    // Prefer English (en-US) first; fall back to zh-CN if en-US voice pack is unavailable.
+    // Require English (en-US) TTS voice pack; report unavailable cleanly if absent.
     const createdEn: boolean = await VoiceCoPilotService.tryCreateTtsEngine('en-US', 0);
-    if (createdEn) {
-      return true;
+    if (!createdEn) {
+      p2Warn(TAG, 'CoreSpeechKit en-US TTS voice pack unavailable on this device');
     }
-    return VoiceCoPilotService.tryCreateTtsEngine('zh-CN', 0);
+    return createdEn;
   }
 
   private static async tryCreateTtsEngine(language: string, person: number): Promise<boolean> {

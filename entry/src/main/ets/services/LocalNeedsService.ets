@@ -3,7 +3,7 @@ import { preferences } from '@kit.ArkData';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { localChatModel } from '@kit.DataAugmentationKit';
 import { CalendarEventInput, SenseRequest, SharedItemInput } from '../common/Types';
-import { p2Error, p2Info, p2Warn } from './P2Log';
+import { p2Info, p2Warn } from './P2Log';
 
 const TAG: string = 'Needs';
 const LLM_SYSCAP: string = 'SystemCapability.DataAugmentation.LocalChatModel';
@@ -173,8 +173,8 @@ class Corpus {
 }
 
 const COUNTRY_WORDS: string[][] = [
-  ['austria', 'Austria'], ['österreich', 'Austria'], ['tirol', 'Austria'], ['arlberg', 'Austria'],
-  ['italy', 'Italy'], ['italia', 'Italy'], ['como', 'Italy'],
+  ['austria', 'Austria'], ['österreich', 'Austria'],
+  ['italy', 'Italy'], ['italia', 'Italy'],
   ['switzerland', 'Switzerland'], ['schweiz', 'Switzerland'],
   ['france', 'France'], ['czech', 'Czech Republic']
 ];
@@ -344,42 +344,51 @@ export class LocalNeedsService {
 
   static async extract(req: SenseRequest): Promise<TripNeeds> {
     const corpus: Corpus = buildCorpus(req);
-    const needs: TripNeeds = LocalNeedsService.extractWithRules(corpus);
+    if (corpus.lines.length === 0) {
+      throw new Error('No trip context found in calendar, photos, or location.');
+    }
 
     if (!LocalNeedsService.llmSupported()) {
+      const needs: TripNeeds = LocalNeedsService.extractWithRules(corpus);
       needs.llmNote = 'local LLM not supported on this device';
+      if (!needs.hasAnySignal()) {
+        throw new Error('No trip needs found in device context.');
+      }
       p2Warn(TAG, `${needs.llmNote}; using rules`);
       return needs;
     }
-    try {
-      if (!LocalNeedsService.llmReady) {
-        if (canIUse('SystemCapability.DataAugmentation.LocalChatModel')) {
-          LocalNeedsService.llmReady = await localChatModel.init();
-        }
+
+    if (!LocalNeedsService.llmReady) {
+      if (canIUse(LLM_SYSCAP)) {
+        LocalNeedsService.llmReady = await localChatModel.init();
       }
-      if (!LocalNeedsService.llmReady) {
-        needs.llmNote = 'local LLM failed to initialise';
-        p2Warn(TAG, `${needs.llmNote}; using rules`);
-        return needs;
-      }
-      const answer: string = await LocalNeedsService.askLlm(LocalNeedsService.buildPrompt(corpus));
-      p2Info(TAG, `local LLM answered (${answer.length} chars)`);
-      const parsed: RawNeeds | null = LocalNeedsService.parseAnswer(answer);
-      if (parsed === null) {
-        needs.llmNote = 'local LLM answer was not valid JSON';
-        p2Warn(TAG, `${needs.llmNote}; using rules. Answer: ${answer.substring(0, 200)}`);
-        return needs;
-      }
-      LocalNeedsService.overlay(needs, parsed);
-      needs.source = NEEDS_SOURCE_LLM;
-      needs.llmNote = 'extracted by the on-device LLM';
-      return needs;
-    } catch (err) {
-      const e: Error = err as Error;
-      needs.llmNote = `local LLM error: ${e.message}`;
-      p2Error(TAG, `${needs.llmNote}; using rules`);
-      return needs;
     }
+    if (!LocalNeedsService.llmReady) {
+      throw new Error('On-device LLM failed to initialize.');
+    }
+
+    const answer: string = await LocalNeedsService.askLlm(LocalNeedsService.buildPrompt(corpus));
+    p2Info(TAG, `local LLM answered (${answer.length} chars)`);
+    const parsed: RawNeeds | null = LocalNeedsService.parseAnswer(answer);
+    if (parsed === null) {
+      p2Warn(TAG, `On-device LLM returned invalid JSON: ${answer.substring(0, 200)}`);
+      throw new Error('On-device LLM answer was not valid JSON.');
+    }
+
+    const needs: TripNeeds = new TripNeeds();
+    LocalNeedsService.overlay(needs, parsed);
+    needs.source = NEEDS_SOURCE_LLM;
+    needs.llmNote = 'extracted by the on-device LLM';
+    if (needs.pickupTime.length === 0 && corpus.events.length > 0) {
+      needs.pickupTime = corpus.events[0].start_iso;
+      if (needs.returnTime.length === 0) {
+        needs.returnTime = corpus.events[0].end_iso;
+      }
+    }
+    if (!needs.hasAnySignal()) {
+      throw new Error('On-device LLM found no trip needs in device context.');
+    }
+    return needs;
   }
 
   private static buildPrompt(corpus: Corpus): string {
@@ -535,10 +544,10 @@ export class LocalNeedsService {
       needs.destination = cleanText(destMatch[1].split('|')[0]);
     }
 
-    if (new RegExp('munich airport|\\bmuc\\b|flughafen münchen', 'i').test(text)) {
-      needs.pickupPlace = 'Munich Airport (MUC)';
-    } else if (corpus.placeHint.length > 0) {
+    if (corpus.placeHint.length > 0) {
       needs.pickupPlace = corpus.placeHint;
+    } else if (corpus.events.length > 0 && corpus.events[0].location.trim().length > 0) {
+      needs.pickupPlace = corpus.events[0].location.trim();
     }
     if (corpus.events.length > 0) {
       needs.pickupTime = corpus.events[0].start_iso;

@@ -76,7 +76,7 @@ export class HealAlertService {
     return report;
   }
 
-  // Triggerable directly from TripWatchService or DevServicesPage with explicit strings + calendar writeback.
+  // Triggerable directly from TripWatchService with explicit strings + calendar writeback.
   static async dispatchHealAlert(
     title: string,
     body: string,
@@ -223,12 +223,12 @@ export class HealAlertService {
       return true;
     }
 
-    // Try English (en-US) first; fall back to system default Chinese (zh-CN) if en-US voice pack is absent.
+    // Require English (en-US) TTS voice pack; report unavailable cleanly if absent.
     const createdEn: boolean = await HealAlertService.tryCreateTtsEngine('en-US', 0);
-    if (createdEn) {
-      return true;
+    if (!createdEn) {
+      p2Warn(TAG, 'CoreSpeechKit en-US TTS voice pack unavailable on this device');
     }
-    return HealAlertService.tryCreateTtsEngine('zh-CN', 0);
+    return createdEn;
   }
 
   private static async tryCreateTtsEngine(language: string, person: number): Promise<boolean> {
