@@ -39,7 +39,6 @@ const CLUTTER_KEYWORDS: string[] = [
 const TRIP_KEYWORDS: string[] = [
   'flight',
   'airport',
-  'muc',
   'train',
   'ice',
   'hotel',
@@ -58,7 +57,6 @@ const TRIP_KEYWORDS: string[] = [
   'move',
   'arlberg',
   'anton',
-  'munich',
   'austria',
   'italy'
 ];

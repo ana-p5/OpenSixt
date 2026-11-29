@@ -24,8 +24,12 @@ const CURRENCY_SYMBOLS: Map<string, string> = new Map<string, string>([
   ['EUR', '€'], ['USD', '$'], ['GBP', '£'], ['CHF', 'CHF '], ['JPY', '¥'], ['CNY', '¥']
 ]);
 
+// '' (no currency from the backend) -> no symbol; the app does not assume EUR.
 export function currencySymbol(code: string): string {
-  const upper: string = (code.length > 0 ? code : 'EUR').toUpperCase();
+  const upper: string = code.trim().toUpperCase();
+  if (upper.length === 0) {
+    return '';
+  }
   return CURRENCY_SYMBOLS.get(upper) ?? `${upper} `;
 }
 
@@ -33,12 +37,15 @@ export function currencySymbol(code: string): string {
 export function formatMoney(amount: number, currency: string): string {
   const sym: string = currencySymbol(currency).trim();
   const before: boolean = sym === '$' || sym === '£' || sym === '¥';
+  if (sym.length === 0) {
+    return amount.toFixed(2);
+  }
   return before ? `${sym}${amount.toFixed(2)}` : `${amount.toFixed(2)} ${sym}`;
 }
 
 export class PriceValue {
   amount: number = 0;
-  code: string = 'EUR';
+  code: string = '';
 }
 
 // "228.21 EUR" -> { amount: 228.21, code: 'EUR' }; null if it isn't a price.
@@ -78,7 +85,7 @@ export function formatPriceLabel(raw: string): string {
 }
 
 export function formatPriceDelta(dreamPrice: number, currentPrice: number, currency: string): string {
-  const code: string = currency.length > 0 ? currency : 'EUR';
+  const code: string = currency;
   if (dreamPrice <= 0) {
     return 'Upgrade offer';
   }
