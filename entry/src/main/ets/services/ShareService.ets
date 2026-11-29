@@ -4,7 +4,6 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { harmonyShare, systemShare } from '@kit.ShareKit';
 import { CopilotRequest, KnockSharePayload, SharedItemInput } from '../common/Types';
 import { ContextResult } from './ContextResult';
-import { demoSharedItems } from './DemoFixtures';
 import { p2Error, p2Info, p2Warn } from './P2Log';
 
 const TAG: string = 'Share';
@@ -67,7 +66,6 @@ function tryParseKnockPayload(raw: string): KnockSharePayload | null {
 // Knock-to-Share co-driver taps (@kit.ShareKit -> POST /v1/copilot add_addon_code:"AD").
 export class ShareService {
   private static items: SharedItemInput[] = [];
-  private static simulated: boolean = false;
   private static knockListener: KnockCoDriverListener | null = null;
   private static payloadProvider: KnockPayloadProvider | null = null;
   private static nativeKnockHandler: NativeKnockHandler | null = null;
@@ -170,7 +168,6 @@ export class ShareService {
 
     if (extracted.length > 0) {
       ShareService.items = ShareService.items.concat(extracted);
-      ShareService.simulated = false;
       p2Info(TAG, `handleWant captured ${extracted.length} REAL shared item(s)`);
       return new ContextResult<SharedItemInput[]>(extracted, false, `${extracted.length} shared item(s)`);
     }
@@ -281,19 +278,7 @@ export class ShareService {
     return ShareService.items.slice();
   }
 
-  static pendingIsSimulated(): boolean {
-    return ShareService.simulated;
-  }
-
-  // SIMULATED: adds demo shared items (default: the ski demo booking; test profiles pass their own).
-  static injectDemoShare(items: SharedItemInput[] = demoSharedItems()): void {
-    p2Warn(TAG, 'SIMULATED shared item added');
-    ShareService.items = ShareService.items.concat(items);
-    ShareService.simulated = true;
-  }
-
   static clear(): void {
     ShareService.items = [];
-    ShareService.simulated = false;
   }
 }

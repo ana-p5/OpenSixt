@@ -44,15 +44,15 @@ export class CalendarService {
   private static lastRentalEventId: number = -1;
 
   // Handoff contract method: 1-line call returning upcoming 14-day events
-  // with graceful demo fallback if permission is denied or calendar is empty.
+  // (empty if there is no permission, no event or no context; never demo events).
   static async readUpcomingTripEvents(
     ctx?: common.Context,
     daysAhead: number = DEFAULT_DAYS_AHEAD
   ): Promise<CalendarEventInput[]> {
     const resolved: common.Context | null = PermissionService.resolveContext(ctx);
     if (resolved === null) {
-      p2Warn(TAG, 'readUpcomingTripEvents: no context available; using simulated demo events');
-      return demoCalendarEvents();
+      p2Warn(TAG, 'readUpcomingTripEvents: no context available; no calendar events');
+      return [];
     }
     const result: ContextResult<CalendarEventInput[]> = await CalendarService.readUpcoming(resolved, daysAhead);
     return result.value;
@@ -68,7 +68,7 @@ export class CalendarService {
     return CalendarService.writeBack(resolved, ev);
   }
 
-  // Reads upcoming events over the next `daysAhead` days and labels real vs. simulated data.
+  // Reads the real upcoming events over the next `daysAhead` days (empty list if there are none).
   static async readUpcoming(
     ctx: common.Context,
     daysAhead: number = DEFAULT_DAYS_AHEAD
@@ -77,12 +77,8 @@ export class CalendarService {
       const hasRead: boolean = PermissionService.isGranted('ohos.permission.READ_CALENDAR') ||
         await PermissionService.ensurePermissions(CALENDAR_PERMISSIONS);
       if (!hasRead) {
-        p2Warn(TAG, 'READ_CALENDAR denied; falling back to simulated demo events');
-        return new ContextResult<CalendarEventInput[]>(
-          demoCalendarEvents(),
-          true,
-          'fallback: READ_CALENDAR denied'
-        );
+        p2Warn(TAG, 'READ_CALENDAR denied; sending no calendar events');
+        return new ContextResult<CalendarEventInput[]>([], false, 'no calendar: READ_CALENDAR denied');
       }
 
       const mgr: calendarManager.CalendarManager = calendarManager.getCalendarManager(ctx);
@@ -127,12 +123,8 @@ export class CalendarService {
       }
 
       if (collected.length === 0) {
-        p2Warn(TAG, `no real calendar events in next ${daysAhead}d; falling back to demo events`);
-        return new ContextResult<CalendarEventInput[]>(
-          demoCalendarEvents(),
-          true,
-          `fallback: 0 device events in next ${daysAhead}d`
-        );
+        p2Info(TAG, `no calendar events in next ${daysAhead}d`);
+        return new ContextResult<CalendarEventInput[]>([], false, `0 device events in next ${daysAhead}d`);
       }
 
       collected.sort((a: CalendarEventInput, b: CalendarEventInput): number => {
@@ -147,11 +139,7 @@ export class CalendarService {
     } catch (err) {
       const bizErr: BusinessError = err as BusinessError;
       p2Error(TAG, `readUpcoming failed: code=${bizErr.code} msg=${bizErr.message}`);
-      return new ContextResult<CalendarEventInput[]>(
-        demoCalendarEvents(),
-        true,
-        `fallback: calendar error (${bizErr.code ?? -1})`
-      );
+      return new ContextResult<CalendarEventInput[]>([], false, `no calendar: error (${bizErr.code ?? -1})`);
     }
   }
 

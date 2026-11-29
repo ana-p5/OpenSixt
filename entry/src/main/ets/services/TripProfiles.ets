@@ -1,14 +1,14 @@
 // ============================================================
 // TEST TRIP PROFILES: fictional DEMO data for testing "Get my car".
 // Loading a profile writes its trip into the REAL calendar, saves its screenshots
-// to the REAL gallery (one system save dialog) and sets a demo shared booking and
-// demo AI memories. It replaces the previous profile's data. Nothing here is real
-// user data; every screenshot is marked "DEMO DATA - NOT REAL · PROFILE <ID>".
+// to the REAL gallery (one system save dialog) and sets demo AI memories.
+// It replaces the previous profile's data. Nothing here is real user data;
+// every screenshot is marked "DEMO DATA - NOT REAL · PROFILE <ID>".
 // ============================================================
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { CalendarEventInput, SharedItemInput } from '../common/Types';
+import { CalendarEventInput } from '../common/Types';
 import { AgentMemoryService } from './AgentMemoryService';
 import { CalendarService } from './CalendarService';
 import { DemoDataService } from './DemoDataService';
@@ -40,7 +40,6 @@ export class TripProfile {
   days: number = 0; // return this many days after the start (0 = same day)
   endTime: string = '18:00';
   photos: string[] = []; // resources/rawfile/demo/<name>.png
-  shared: SharedItemInput = { source: 'mail', title: '', text: '', url: '' };
   memories: string[] = [];
 
   constructor(id: string, name: string, description: string) {
@@ -82,12 +81,6 @@ function buildProfiles(): TripProfile[] {
   ski.days = 3;
   ski.endTime = '18:00';
   ski.photos = ['ski_boarding_pass', 'ski_chalet_booking', 'ski_trip_note'];
-  ski.shared = {
-    source: 'mail',
-    title: 'Your stay in St. Anton am Arlberg is confirmed',
-    text: 'Check-in Friday, check-out Monday · 4 guests · Ski-in/ski-out chalet',
-    url: ''
-  };
   ski.memories = [
     'ChatGPT memory: User prefers an automatic AWD SUV with winter tires and ski rack when driving to the Alps',
     'ChatGPT memory: Avoid manual transmission; likes full protection with zero deductible on mountain trips'
@@ -102,12 +95,6 @@ function buildProfiles(): TripProfile[] {
   como.days = 2;
   como.endTime = '19:00';
   como.photos = ['como_villa_booking', 'como_trip_note'];
-  como.shared = {
-    source: 'mail',
-    title: 'Villa Bellagio booking confirmed',
-    text: '2 guests · Saturday to Monday · Lake Como, Italy · free parking',
-    url: ''
-  };
   como.memories = [
     'ChatGPT memory: User loves open-top driving on sunny trips and would pick a convertible for two',
     'ChatGPT memory: Wants full protection when driving abroad'
@@ -122,12 +109,6 @@ function buildProfiles(): TripProfile[] {
   ikea.days = 0;
   ikea.endTime = '18:00';
   ikea.photos = ['ikea_order', 'ikea_moving_note'];
-  ikea.shared = {
-    source: 'browser',
-    title: 'IKEA Muenchen-Brunnthal Click & Collect #88412',
-    text: 'PAX wardrobe 236 cm + sofa + 14 moving boxes. Pick-up Saturday 10:00.',
-    url: ''
-  };
   ikea.memories = [
     'ChatGPT memory: User is moving flats in Munich this month and has no car',
     'ChatGPT memory: Prefers the cheapest option for one-day errands'
@@ -142,12 +123,6 @@ function buildProfiles(): TripProfile[] {
   family.days = 7;
   family.endTime = '12:00';
   family.photos = ['family_boarding_pass', 'family_apartment_booking', 'family_packing_note'];
-  family.shared = {
-    source: 'mail',
-    title: 'Your family apartment in Riva del Garda is confirmed',
-    text: '7 nights · 2 adults, 2 children (3 and 6) · free parking',
-    url: ''
-  };
   family.memories = [
     'ChatGPT memory: User travels with two young children and always needs child seats',
     'ChatGPT memory: Prefers an automatic estate or minivan with lots of boot space for family trips'
@@ -162,12 +137,6 @@ function buildProfiles(): TripProfile[] {
   berlin.days = 1;
   berlin.endTime = '19:00';
   berlin.photos = ['berlin_train_ticket', 'berlin_hotel_booking'];
-  berlin.shared = {
-    source: 'mail',
-    title: 'Workshop agenda: Berlin',
-    text: 'Client workshop at Potsdamer Platz, Tuesday to Wednesday. Arriving by train at Berlin Hbf 10:30.',
-    url: ''
-  };
   berlin.memories = [
     'ChatGPT memory: User prefers electric cars for city business trips',
     'ChatGPT memory: Travels light with one carry-on'
@@ -227,14 +196,13 @@ export class TripProfileService {
   }
 
   // Replaces the previous test data with this profile's: calendar event, gallery screenshots
-  // (system save dialog), demo shared booking and demo AI memories.
+  // (system save dialog) and demo AI memories. Pending shares are cleared too, for a clean test.
   static async load(ctx: common.UIAbilityContext, profile: TripProfile): Promise<ProfileLoadResult> {
     const result: ProfileLoadResult = new ProfileLoadResult();
     result.photosWanted = profile.photos.length;
     TripProfileService.setActive(ctx, profile.id);
     MediaVisionService.clear();
     ShareService.clear();
-    ShareService.injectDemoShare([profile.shared]);
     AgentMemoryService.injectDemoMemories(profile.memories);
 
     try {
@@ -249,11 +217,11 @@ export class TripProfileService {
       p2Warn(TAG, `gallery for "${profile.name}" failed: ${(err as Error).message}`);
     }
     p2Info(TAG, `loaded "${profile.name}": calendar=${result.calendar} ` +
-      `photos=${result.photos}/${result.photosWanted} shared=1 memories=${profile.memories.length}`);
+      `photos=${result.photos}/${result.photosWanted} memories=${profile.memories.length}`);
     return result;
   }
 
-  // Removes the test data again (calendar events, shared booking, AI memories, photo text).
+  // Removes the test data again (calendar events, AI memories, photo text) and pending shares.
   // Saved screenshots stay in the gallery; the photo search ignores them while no profile is loaded.
   static async clear(ctx: common.UIAbilityContext): Promise<number> {
     TripProfileService.setActive(ctx, '');
