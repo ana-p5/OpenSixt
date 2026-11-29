@@ -15,7 +15,6 @@ import {
 import { AgentMemoryService } from '../services/AgentMemoryService';
 import { CalendarService } from '../services/CalendarService';
 import { ContextResult } from '../services/ContextResult';
-import { DEMO_GEOFENCE_EVENT } from '../services/DemoFixtures';
 import { HealAlertReport, HealAlertService } from '../services/HealAlertService';
 import { LocationService } from '../services/LocationService';
 import { MediaVisionService } from '../services/MediaVisionService';
@@ -69,10 +68,6 @@ struct DevServicesPage {
           const report: PermissionReport = await PermissionService.requestAll(this.ctx());
           return JSON.stringify(report);
         })
-        this.actionButton('Seed calendar', async (): Promise<string> => {
-          const count: number = await CalendarService.seedDemoEvents(this.ctx());
-          return `Device calendar events written: ${count}`;
-        })
         this.actionButton('Read calendar', async (): Promise<string> => {
           const res: ContextResult<CalendarEventInput[]> = await CalendarService.readUpcoming(this.ctx(), 14);
           return `${origin(res.simulated)} (${res.note}) ${JSON.stringify(res.value)}`;
@@ -80,7 +75,7 @@ struct DevServicesPage {
         this.actionButton('Write rental', async (): Promise<string> => {
           const ev: CalendarEventInput = {
             title: 'SIXT Pickup · BMW X3 M50 (Debug)',
-            location: 'Munich Airport T2 · Deck P20',
+            location: '',
             start_iso: '2026-12-04T19:00:00+01:00',
             end_iso: '2026-12-07T18:00:00+01:00'
           };
@@ -97,17 +92,6 @@ struct DevServicesPage {
         this.actionButton('Location', async (): Promise<string> => {
           const res: ContextResult<DeviceLocationInput | null> = await LocationService.getCurrent(this.ctx());
           return `${origin(res.simulated)} (${res.note}) ${JSON.stringify(res.value)}`;
-        })
-        this.actionButton('Airport geofence', async (): Promise<string> => {
-          const real: boolean = await LocationService.registerAirportGeofence(() => {
-            this.append('[Geofence] ENTER -> heal body ' +
-              JSON.stringify(PrivacyFirewall.buildGeofenceHeal(DEBUG_SESSION_ID, DEMO_GEOFENCE_EVENT)));
-          });
-          return real ? 'REAL MUC geofence active' : 'no real geofence (use Simulate geofence)';
-        })
-        this.actionButton('Simulate geofence', async (): Promise<string> => {
-          LocationService.simulateGeofenceEnter();
-          return 'SIMULATED MUC geofence enter fired';
         })
         this.actionButton('Demo memory', async (): Promise<string> => {
           AgentMemoryService.injectDemoMemories();
@@ -152,7 +136,7 @@ struct DevServicesPage {
               this.append(`[Watchdog HEAL] req=${JSON.stringify(req)} note=${report.note}`);
               const healedCal: CalendarEventInput = {
                 title: 'SIXT Pickup · BMW X3 M50 (Self-Healed)',
-                location: 'Munich Airport T2 · Deck P20',
+                location: '',
                 start_iso: '2026-12-04T21:00:00+01:00',
                 end_iso: '2026-12-07T18:00:00+01:00'
               };
@@ -184,7 +168,7 @@ struct DevServicesPage {
           const req: HealRequest = TripWatchService.simulateFlightDelay(DEBUG_SESSION_ID, 'LH123', 120);
           const healedCal: CalendarEventInput = {
             title: 'SIXT Pickup · BMW X3 M50 (Healed +2h)',
-            location: 'Munich Airport T2 · Deck P20',
+            location: '',
             start_iso: '2026-12-04T21:00:00+01:00',
             end_iso: '2026-12-07T18:00:00+01:00'
           };
@@ -211,7 +195,7 @@ struct DevServicesPage {
         this.actionButton('Update Cal (Heal)', async (): Promise<string> => {
           const updatedEv: CalendarEventInput = {
             title: 'SIXT Pickup · BMW X3 M50 (Rebooked 21:00)',
-            location: 'Munich Airport T2 · Deck P20 · Bay 14',
+            location: '',
             start_iso: '2026-12-04T21:00:00+01:00',
             end_iso: '2026-12-07T18:00:00+01:00'
           };
