@@ -3,7 +3,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { geoLocationManager } from '@kit.LocationKit';
 import { DeviceLocationInput } from '../common/Types';
 import { ContextResult } from './ContextResult';
-import { DEMO_GEOFENCE_EVENT, demoLocation } from './DemoFixtures';
+import { DEMO_GEOFENCE_EVENT } from './DemoFixtures';
 import { p2Error, p2Info, p2Warn } from './P2Log';
 import { LOCATION_PERMISSIONS, PermissionService } from './PermissionService';
 
@@ -108,31 +108,27 @@ export class LocationService {
     }
   }
 
-  // Handoff contract method: 1-line call returning real GPS + reverse geocoding
-  // (gracefully falls back to simulated Munich Airport location if unavailable).
+  // Handoff contract method: 1-line call returning real GPS + reverse geocoding,
+  // or null if there is no real location (the request then carries no location).
   static async getCurrentLocation(ctx?: common.Context): Promise<DeviceLocationInput | null> {
     const res: ContextResult<DeviceLocationInput | null> = await LocationService.getCurrent(ctx);
     return res.value;
   }
 
-  // Returns real device location with reverse geocoding, or clearly labeled fallback.
+  // Returns the real device location with reverse geocoding, or null. Never a made-up location.
   static async getCurrent(_ctx?: common.Context): Promise<ContextResult<DeviceLocationInput | null>> {
     try {
       const uiCtx: common.UIAbilityContext | undefined = PermissionService.getContext() ?? undefined;
       const granted: boolean = PermissionService.hasLocationPermissions() ||
         await PermissionService.ensurePermissions(LOCATION_PERMISSIONS, uiCtx);
       if (!granted) {
-        p2Warn(TAG, 'location permission denied; returning simulated demo location');
-        const fallback: DeviceLocationInput = demoLocation();
-        fallback.geofence_event = LocationService.lastEvent;
-        return new ContextResult<DeviceLocationInput | null>(fallback, true, 'fallback: location permission denied');
+        p2Warn(TAG, 'location permission denied; sending no location');
+        return new ContextResult<DeviceLocationInput | null>(null, false, 'no location: permission denied');
       }
 
       if (!geoLocationManager.isLocationEnabled()) {
-        p2Warn(TAG, 'system location switch is off; returning simulated demo location');
-        const fallback: DeviceLocationInput = demoLocation();
-        fallback.geofence_event = LocationService.lastEvent;
-        return new ContextResult<DeviceLocationInput | null>(fallback, true, 'fallback: location disabled');
+        p2Warn(TAG, 'system location switch is off; sending no location');
+        return new ContextResult<DeviceLocationInput | null>(null, false, 'no location: location switched off');
       }
 
       const request: geoLocationManager.SingleLocationRequest = {
@@ -151,13 +147,7 @@ export class LocationService {
         // without background location access, so use the last real location instead of demo data.
         return LocationService.lastKnown();
       }
-      const fallback: DeviceLocationInput = demoLocation();
-      fallback.geofence_event = LocationService.lastEvent;
-      return new ContextResult<DeviceLocationInput | null>(
-        fallback,
-        true,
-        `fallback: GPS error (${bizErr.code ?? -1})`
-      );
+      return new ContextResult<DeviceLocationInput | null>(null, false, `no location: GPS error (${bizErr.code ?? -1})`);
     }
   }
 

@@ -7,7 +7,6 @@ import { image } from '@kit.ImageKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { PhotoInput } from '../common/Types';
 import { ContextResult } from './ContextResult';
-import { demoOcrTexts } from './DemoFixtures';
 import { p2Error, p2Info, p2Warn } from './P2Log';
 
 const TAG: string = 'MediaVision';
@@ -84,7 +83,6 @@ function extractFilename(uri: string, index: number): string {
 // (@kit.CoreVisionKit textRecognition). Photos never leave the device (image_b64 is always '').
 export class MediaVisionService {
   private static scannedPhotos: PhotoInput[] = [];
-  private static simulatedOcr: string[] = [];
   // Text of the trip photos found by the last full-library search.
   private static libraryTexts: string[] = [];
 
@@ -377,20 +375,7 @@ export class MediaVisionService {
     for (const libraryText of MediaVisionService.libraryTexts) {
       texts.push(libraryText);
     }
-    for (const sim of MediaVisionService.simulatedOcr) {
-      texts.push(sim);
-    }
     return texts;
-  }
-
-  static hasSimulatedOcr(): boolean {
-    return MediaVisionService.simulatedOcr.length > 0;
-  }
-
-  // SIMULATED: adds demo boarding-pass OCR lines for emulator/stage demos.
-  static injectDemoOcr(): void {
-    p2Warn(TAG, 'SIMULATED OCR texts injected');
-    MediaVisionService.simulatedOcr = demoOcrTexts();
   }
 
   // Drops the text from the last full-library search.
@@ -400,7 +385,6 @@ export class MediaVisionService {
 
   static clear(): void {
     MediaVisionService.scannedPhotos = [];
-    MediaVisionService.simulatedOcr = [];
     MediaVisionService.libraryTexts = [];
   }
 }

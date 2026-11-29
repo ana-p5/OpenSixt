@@ -94,10 +94,6 @@ struct DevServicesPage {
           }
           return `REAL ${photo.filename} b64=${Math.round(photo.image_b64.length / 1024)}KB OCR="${photo.ocr_text}"`;
         })
-        this.actionButton('Demo OCR', async (): Promise<string> => {
-          MediaVisionService.injectDemoOcr();
-          return `SIMULATED OCR: ${JSON.stringify(MediaVisionService.ocrTexts())}`;
-        })
         this.actionButton('Location', async (): Promise<string> => {
           const res: ContextResult<DeviceLocationInput | null> = await LocationService.getCurrent(this.ctx());
           return `${origin(res.simulated)} (${res.note}) ${JSON.stringify(res.value)}`;
@@ -112,10 +108,6 @@ struct DevServicesPage {
         this.actionButton('Simulate geofence', async (): Promise<string> => {
           LocationService.simulateGeofenceEnter();
           return 'SIMULATED MUC geofence enter fired';
-        })
-        this.actionButton('Demo share', async (): Promise<string> => {
-          ShareService.injectDemoShare();
-          return `SIMULATED pending shares: ${JSON.stringify(ShareService.pending())}`;
         })
         this.actionButton('Demo memory', async (): Promise<string> => {
           AgentMemoryService.injectDemoMemories();

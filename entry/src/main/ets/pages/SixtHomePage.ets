@@ -529,7 +529,7 @@ struct SixtHomePage {
     this.menuNote = res.value.length > 0 ? `Read ${res.value.length} photo(s) locally` : 'No photo selected';
   }
 
-  // Test profiles: load one trip's fictional data into the real calendar, gallery, shares and AI memory.
+  // Test profiles: load one trip's fictional data into the real calendar, gallery and AI memory.
   // The menu closes and the screen goes back to "Get my car", so the tester runs it like a user.
   private async loadProfile(profile: TripProfile): Promise<void> {
     if (this.busy) {

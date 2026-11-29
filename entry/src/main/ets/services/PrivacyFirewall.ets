@@ -172,7 +172,7 @@ export class PrivacyFirewall {
 
     const calendarPromise: Promise<ContextResult<CalendarEventInput[]>> = resolvedCtx !== null
       ? CalendarService.readUpcoming(resolvedCtx, CALENDAR_DAYS_AHEAD)
-      : Promise.resolve(new ContextResult<CalendarEventInput[]>([], true, 'no context'));
+      : Promise.resolve(new ContextResult<CalendarEventInput[]>([], false, 'no context'));
     const locationPromise: Promise<ContextResult<DeviceLocationInput | null>> =
       LocationService.getCurrent(resolvedCtx !== null ? resolvedCtx : undefined);
 
@@ -190,12 +190,6 @@ export class PrivacyFirewall {
     }
     if (locationRes.simulated) {
       simulatedSources.push('location');
-    }
-    if (MediaVisionService.hasSimulatedOcr()) {
-      simulatedSources.push('ocr');
-    }
-    if (ShareService.pendingIsSimulated()) {
-      simulatedSources.push('shared_items');
     }
     if (AgentMemoryService.hasSimulatedMemories()) {
       simulatedSources.push('agent_memories');
