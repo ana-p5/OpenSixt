@@ -1,6 +1,5 @@
 import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { textToSpeech } from '@kit.CoreSpeechKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { vibrator } from '@kit.SensorServiceKit';
 import { CalendarEventInput, TripState } from '../common/Types';
@@ -20,7 +19,6 @@ export class HealAlertReport {
   liveViewUpdated: boolean = false;
   notificationSent: boolean = false;
   vibrated: boolean = false;
-  spoken: boolean = false;
   summary: string = '';
 }
 
@@ -28,12 +26,8 @@ export class HealAlertReport {
 // 1. Updates the user's real Calendar event in place (@kit.CalendarKit updateEvent)
 // 2. Publishes a high-priority system banner notification (@kit.NotificationKit)
 // 3. Fires a physical haptic pulse (@kit.SensorServiceKit vibrator)
-// 4. Speaks the Self-Heal voice briefing aloud (@kit.CoreSpeechKit textToSpeech)
 export class HealAlertService {
-  private static ttsEngine: textToSpeech.TextToSpeechEngine | null = null;
-  private static ttsReady: boolean = false;
   private static slotInitialized: boolean = false;
-  private static speakSeq: number = 0;
 
   // Full native HarmonyOS response when POST /v1/heal returns an updated TripState.
   static async onTripHealed(
@@ -46,12 +40,10 @@ export class HealAlertService {
     const body: string = trip.last_heal_summary.length > 0
       ? trip.last_heal_summary
       : `${trip.vehicle.title} updated for ${trip.pickup_at} at ${trip.pickup_station}`;
-    const speechText: string = trip.spoken_reply.length > 0 ? trip.spoken_reply : `${title}. ${body}`;
 
     const report: HealAlertReport = await HealAlertService.dispatchHealAlert(
       title,
       body,
-      speechText,
       trip.calendar_writeback,
       ctx
     );
@@ -80,7 +72,6 @@ export class HealAlertService {
   static async dispatchHealAlert(
     title: string,
     body: string,
-    speechText: string,
     calendarEvent: CalendarEventInput | null,
     ctx?: common.Context
   ): Promise<HealAlertReport> {
@@ -98,11 +89,8 @@ export class HealAlertService {
     // 3. System banner notification via @kit.NotificationKit.
     report.notificationSent = await HealAlertService.publishNotification(title, body, ctx);
 
-    // 4. Native HarmonyOS TTS voice briefing via @kit.CoreSpeechKit.
-    report.spoken = await HealAlertService.speakHealBriefing(speechText);
-
     p2Info(TAG, `dispatchHealAlert done: cal=${report.calendarUpdated} notif=${report.notificationSent} ` +
-      `vibe=${report.vibrated} tts=${report.spoken}`);
+      `vibe=${report.vibrated}`);
     return report;
   }
 
@@ -187,107 +175,5 @@ export class HealAlertService {
       p2Warn(TAG, `vibrator unavailable/failed: code=${bizErr.code} msg=${bizErr.message}`);
       return false;
     }
-  }
-
-  // Speaks the Self-Heal alert aloud using @kit.CoreSpeechKit textToSpeech.
-  // Note: CoreSpeechKit TTS requires a real HarmonyOS device (gracefully returns false on emulator).
-  static async speakHealBriefing(text: string): Promise<boolean> {
-    const cleanText: string = text.trim();
-    if (cleanText.length === 0) {
-      return false;
-    }
-
-    try {
-      const ready: boolean = await HealAlertService.ensureTtsEngine();
-      if (!ready || HealAlertService.ttsEngine === null) {
-        p2Warn(TAG, 'CoreSpeechKit TTS unavailable on this target (expected on emulator)');
-        return false;
-      }
-
-      HealAlertService.speakSeq += 1;
-      const speakParams: textToSpeech.SpeakParams = {
-        requestId: `heal-${Date.now()}-${HealAlertService.speakSeq}`
-      };
-      HealAlertService.ttsEngine.speak(cleanText, speakParams);
-      p2Info(TAG, `REAL CoreSpeechKit TTS speaking (${cleanText.length} chars)`);
-      return true;
-    } catch (err) {
-      const bizErr: BusinessError = err as BusinessError;
-      p2Warn(TAG, `CoreSpeechKit speak failed: code=${bizErr.code} msg=${bizErr.message}`);
-      return false;
-    }
-  }
-
-  private static async ensureTtsEngine(): Promise<boolean> {
-    if (HealAlertService.ttsReady && HealAlertService.ttsEngine !== null) {
-      return true;
-    }
-
-    // Try English (en-US) first; fall back to system default Chinese (zh-CN) if en-US voice pack is absent.
-    const createdEn: boolean = await HealAlertService.tryCreateTtsEngine('en-US', 0);
-    if (createdEn) {
-      return true;
-    }
-    return HealAlertService.tryCreateTtsEngine('zh-CN', 0);
-  }
-
-  private static async tryCreateTtsEngine(language: string, person: number): Promise<boolean> {
-    try {
-      const params: textToSpeech.CreateEngineParams = {
-        language: language,
-        person: person,
-        online: 1
-      };
-      const engine: textToSpeech.TextToSpeechEngine = await textToSpeech.createEngine(params);
-      const listener: textToSpeech.SpeakListener = {
-        onStart(requestId: string, _response: textToSpeech.StartResponse): void {
-          p2Info(TAG, `TTS onStart id=${requestId}`);
-        },
-        onComplete(requestId: string, _response: textToSpeech.CompleteResponse): void {
-          p2Info(TAG, `TTS onComplete id=${requestId}`);
-        },
-        onStop(requestId: string, _response: textToSpeech.StopResponse): void {
-          p2Info(TAG, `TTS onStop id=${requestId}`);
-        },
-        onError(requestId: string, errorCode: number, errorMessage: string): void {
-          p2Warn(TAG, `TTS onError id=${requestId} code=${errorCode} msg=${errorMessage}`);
-        }
-      };
-      engine.setListener(listener);
-      HealAlertService.ttsEngine = engine;
-      HealAlertService.ttsReady = true;
-      p2Info(TAG, `CoreSpeechKit TTS engine initialized (${language})`);
-      return true;
-    } catch (err) {
-      const bizErr: BusinessError = err as BusinessError;
-      p2Warn(TAG, `createEngine(${language}) failed: code=${bizErr.code} msg=${bizErr.message}`);
-      return false;
-    }
-  }
-
-  static stopSpeaking(): void {
-    if (HealAlertService.ttsEngine === null) {
-      return;
-    }
-    try {
-      HealAlertService.ttsEngine.stop();
-    } catch (err) {
-      const bizErr: BusinessError = err as BusinessError;
-      p2Warn(TAG, `TTS stop warning: code=${bizErr.code} msg=${bizErr.message}`);
-    }
-  }
-
-  static shutdown(): void {
-    if (HealAlertService.ttsEngine !== null) {
-      try {
-        HealAlertService.ttsEngine.stop();
-        HealAlertService.ttsEngine.shutdown();
-      } catch (err) {
-        const bizErr: BusinessError = err as BusinessError;
-        p2Warn(TAG, `TTS shutdown warning: code=${bizErr.code} msg=${bizErr.message}`);
-      }
-    }
-    HealAlertService.ttsEngine = null;
-    HealAlertService.ttsReady = false;
   }
 }

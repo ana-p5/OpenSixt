@@ -1,6 +1,6 @@
 // SIXT One Tap 2x2 widget: the app's main screen in miniature, driven by the SAME shared trip
 // (WidgetController stores it; the app mirrors it when it comes back to the foreground):
-// Get my car -> SEARCHING (blinking headlights) -> car photo + price [Confirm]
+// Get my car -> SEARCHING (location, calendar, photo icons spin in turn) -> car photo + price [Confirm]
 // -> Booked: countdown until pickup, then [Unlock] <-> [Lock] (simulated key shared with the app).
 // "Get my car" runs the app's trip planner in the background (call event, WidgetPlanRunner).
 // Tapping a found or booked card opens the app on that trip.
@@ -10,9 +10,8 @@ const ONETAP_GREEN: string = '#2E9E4F';
 const ONETAP_MUTED: string = '#9AA0A6';
 // Same page gradient as the app (Theme COLOR_BG_TOP / MID / BOTTOM).
 const ONETAP_BG: Array<[ResourceColor, number]> = [['#191C24', 0], ['#0E1015', 0.55], ['#08090C', 1]];
-// The app's angular LED headlight outline (134x60 design), scaled to the card.
-const HEADLIGHT_SCALE: number = 0.4;
-const HEADLIGHT_POINTS: number[][] = [[6, 40], [46, 13], [122, 7], [128, 21], [102, 47], [20, 53]];
+// Searching: one icon's full turn (same as the app); the three icons take turns.
+const SEARCH_SPIN_MS: number = 700;
 const oneTapStorage: LocalStorage = new LocalStorage();
 
 @Entry(oneTapStorage)
@@ -34,6 +33,11 @@ struct OneTapCard {
   @LocalStorageProp('keyFromMs') @Watch('onKeyTimeChange') keyFromMs: number = 0;
   @LocalStorageProp('keyWaitLabel') keyWaitLabel: string = '';
   @State glow: number = 1;
+  // Searching: rotation of the location, calendar and photo icons (each spin adds 360°).
+  @State spinPin: number = 0;
+  @State spinCalendar: number = 0;
+  @State spinPhoto: number = 0;
+  private spinRun: number = 0;
   @State countdownDone: boolean = false;
   private keyTimer: TextTimerController = new TextTimerController();
 
@@ -45,7 +49,7 @@ struct OneTapCard {
     return this.keyFromMs - Date.now();
   }
 
-  // Headlights + SEARCHING blink like the app. Widget animations run one iteration at a time,
+  // SEARCHING blinks like the app. Widget animations run one iteration at a time,
   // so each fade starts the next one when it finishes.
   private blink(): void {
     if (this.searchState !== 'searching') {
@@ -59,6 +63,31 @@ struct OneTapCard {
     }, () => {
       this.glow = this.glow > 0.6 ? 0.2 : 1;
     });
+  }
+
+  // The icons spin one after another (left to right, then again) like the app, chained the same way.
+  // A newer searching view (spinRun) ends an older chain.
+  private spinNext(run: number, i: number): void {
+    if (run !== this.spinRun || this.searchState !== 'searching') {
+      return;
+    }
+    animateTo({
+      duration: SEARCH_SPIN_MS,
+      curve: Curve.EaseInOut,
+      onFinish: () => this.spinNext(run, (i + 1) % 3)
+    }, () => {
+      if (i === 0) {
+        this.spinPin += 360;
+      } else if (i === 1) {
+        this.spinCalendar += 360;
+      } else {
+        this.spinPhoto += 360;
+      }
+    });
+  }
+
+  private spinAngle(i: number): number {
+    return i === 0 ? this.spinPin : (i === 1 ? this.spinCalendar : this.spinPhoto);
   }
 
   // 'call' starts the app's EntryAbility in the background (no window) and runs its 'planTrip'
@@ -89,10 +118,6 @@ struct OneTapCard {
 
   private booked(): boolean {
     return this.status === 'confirmed';
-  }
-
-  private headlightPoints(): number[][] {
-    return HEADLIGHT_POINTS.map((p: number[]) => [p[0] * HEADLIGHT_SCALE, p[1] * HEADLIGHT_SCALE]);
   }
 
   @Builder
@@ -143,25 +168,12 @@ struct OneTapCard {
   }
 
   @Builder
-  headlight(mirror: boolean) {
-    Stack() {
-      Polygon({ width: 134 * HEADLIGHT_SCALE, height: 60 * HEADLIGHT_SCALE })
-        .points(this.headlightPoints())
-        .fillOpacity(0)
-        .stroke(Color.White)
-        .strokeOpacity(0.25)
-        .strokeWidth(4)
-        .strokeLineJoin(LineJoinStyle.Round)
-      Polygon({ width: 134 * HEADLIGHT_SCALE, height: 60 * HEADLIGHT_SCALE })
-        .points(this.headlightPoints())
-        .fillOpacity(0)
-        .stroke(Color.White)
-        .strokeWidth(1.2)
-        .strokeLineJoin(LineJoinStyle.Round)
-    }
-    .width(134 * HEADLIGHT_SCALE)
-    .height(60 * HEADLIGHT_SCALE)
-    .scale({ x: mirror ? -1 : 1, y: 1 })
+  searchIcon(i: number) {
+    SymbolGlyph(i === 0 ? $r('sys.symbol.local_fill')
+      : (i === 1 ? $r('sys.symbol.calendar_fill') : $r('sys.symbol.picture_fill')))
+      .fontSize(22)
+      .fontColor([Color.White])
+      .rotate({ z: 1, angle: this.spinAngle(i) })
   }
 
   @Builder
@@ -181,21 +193,26 @@ struct OneTapCard {
 
   @Builder
   searching() {
-    Column({ space: 8 }) {
-      Row({ space: 8 }) {
-        this.headlight(false)
-        this.headlight(true)
+    Column({ space: 10 }) {
+      Row({ space: 16 }) {
+        this.searchIcon(0)
+        this.searchIcon(1)
+        this.searchIcon(2)
       }
+      .onAppear(() => {
+        this.spinRun += 1;
+        this.spinNext(this.spinRun, 0);
+      })
       Text('SEARCHING')
         .fontSize(13)
         .fontWeight(FontWeight.Bolder)
         .letterSpacing(3)
         .fontColor(Color.White)
         .textShadow({ radius: 8, color: '#CCFFFFFF', offsetX: 0, offsetY: 0 })
+        .opacity(this.glow)
     }
     .layoutWeight(1)
     .justifyContent(FlexAlign.Center)
-    .opacity(this.glow)
     .onAppear(() => this.blink())
     this.outlineButton('Searching…', true)
   }

@@ -68,7 +68,7 @@ SIXT                                     ⋯
          Private · on-device context
 ```
 - **1 tap** (`Get my car`) runs on-device context + local needs extraction + `POST /v1/sense`, updates widgets & Live View silently, and transitions straight to **State 2**.
-- While searching: the button pulses with a single quiet spinner (`Finding your car…`). No step list.
+- While searching: location pin, calendar and photo icons spin one after another (left to right, looping) above a blinking `SEARCHING`; the button reads `Searching…`. The icons are decorative and do not track planner steps. No step list. The One Tap widget shows the same.
 
 ---
 
@@ -89,7 +89,7 @@ SIXT  [MOCK]                             ⋯
 ```
 - **3 lines only:** Car title, `Station · Day HH:MM`, total price.
 - **1 primary CTA:** **`Book now`** → `POST /v1/confirm` + silent Calendar writeback + silent Watchdog start + widgets & Live View update → transitions straight to **State 3**.
-- **Voice Co-Pilot (`🎙`):** One circular mic icon below the CTA. Tap to speak (*"Upgrade"*, *"Add ski rack"*, *"Lock it in"*) via `@kit.CoreSpeechKit` ASR; the backend updates the staged car and speaks the short reply via TTS. If ASR is unavailable on an emulator, tapping `🎙` opens a tiny 1-line prompt sheet instead of cluttering the main screen.
+- **Voice Co-Pilot (`🎙`):** One circular mic icon below the CTA. Tap to speak (*"Upgrade"*, *"Add ski rack"*, *"Lock it in"*) via `@kit.CoreSpeechKit` ASR; the backend updates the staged car; the reply is not read aloud (no TTS). If ASR is unavailable on an emulator, tapping `🎙` opens a tiny 1-line prompt sheet instead of cluttering the main screen.
 - **Dream upgrade (optional):** At most a single quiet 1-line link under the price (`Swap to Porsche Cayenne →`), never a second card.
 
 ---

@@ -353,7 +353,6 @@ export class TripWatchService {
         await HealAlertService.dispatchHealAlert(
           `SIXT Trip Alert · ${req.trigger}`,
           req.detail,
-          `Heads up. ${req.detail}.`,
           null,
           resolvedCtx
         );
