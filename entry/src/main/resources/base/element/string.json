@@ -26,7 +26,7 @@
     },
     {
       "name": "reason_location",
-      "value": "Detect your current city or Munich Airport arrival for pickup updates."
+      "value": "Detect your current city for pickup updates."
     },
     {
       "name": "reason_microphone",

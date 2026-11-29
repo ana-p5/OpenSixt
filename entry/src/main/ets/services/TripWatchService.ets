@@ -26,20 +26,16 @@ const FLIGHT_SHIFT_THRESHOLD_MIN: number = 20;
 const FLIGHT_DELAY_THRESHOLD_MIN: number = 25;
 const SEVERE_WIND_KMH: number = 50;
 
-// Default St. Anton am Arlberg coordinates (matches alpine_ski demo trip)
-const DEFAULT_DEST_LAT: number = 47.1296;
-const DEFAULT_DEST_LON: number = 10.2682;
-const DEFAULT_DEST_NAME: string = 'St. Anton am Arlberg';
 
 export type HealTriggerListener = (healReq: HealRequest, report: WatchCheckReport) => void;
 
 export class TripWatchConfig {
   sessionId: string = '';
   flightCode: string = '';            // e.g. "LH123" (auto-extracted from calendar if empty)
-  destinationName: string = DEFAULT_DEST_NAME;
-  destinationLat: number = DEFAULT_DEST_LAT;
-  destinationLon: number = DEFAULT_DEST_LON;
-  baselineTempC: number = 5.0;
+  destinationName: string = '';      // From the backend trip; '' if unknown
+  destinationLat: number = NaN;       // NaN = unknown: no weather check (no made-up destination)
+  destinationLon: number = NaN;
+  baselineTempC: number = NaN;        // From the backend trip; NaN = no temperature-drop rule
   baselineIsWinter: boolean = false;
   pollIntervalMs: number = DEFAULT_FOREGROUND_POLL_MS;
 }
@@ -173,7 +169,7 @@ function findPrimaryFlightEvent(events: CalendarEventInput[], flightCode: string
   }
   for (const ev of events) {
     const lower: string = `${ev.title} ${ev.location}`.toLowerCase();
-    if (lower.includes('flight') || lower.includes('airport') || lower.includes('muc') ||
+    if (lower.includes('flight') || lower.includes('airport') ||
       extractFlightCode(ev.title).length > 0) {
       return ev;
     }
@@ -205,7 +201,7 @@ export class TripWatchService {
     TripWatchService.flightApiKey = apiKey.trim();
     p2Info(TAG, TripWatchService.flightApiKey.length > 0
       ? 'Runtime flight status API key configured'
-      : 'Runtime flight status API key cleared (using Calendar shift + mock fallback)');
+      : 'Runtime flight status API key cleared (using Calendar shift only)');
   }
 
   static hasFlightApiKey(): boolean {
@@ -213,16 +209,15 @@ export class TripWatchService {
   }
 
   // Convenience helper: builds TripWatchConfig directly from a staged/confirmed TripState.
+  // TripState has no destination coordinates, so the weather check only runs when a caller passes them.
   static configFromTrip(
     trip: TripState,
-    destLat: number = DEFAULT_DEST_LAT,
-    destLon: number = DEFAULT_DEST_LON
+    destLat: number = NaN,
+    destLon: number = NaN
   ): TripWatchConfig {
     const cfg: TripWatchConfig = new TripWatchConfig();
     cfg.sessionId = trip.session_id;
-    cfg.destinationName = trip.world.destination_name.length > 0
-      ? trip.world.destination_name
-      : DEFAULT_DEST_NAME;
+    cfg.destinationName = trip.world.destination_name;
     cfg.destinationLat = destLat;
     cfg.destinationLon = destLon;
     cfg.baselineTempC = trip.world.temp_min_c;
@@ -412,13 +407,16 @@ export class TripWatchService {
     const cfg: TripWatchConfig = TripWatchService.config;
     const notes: string[] = [];
 
-    // 1. Live Open-Meteo weather check (real HTTP via @kit.NetworkKit, zero API key)
-    const weather: WeatherSnapshot | null = await TripWatchService.fetchLiveWeather(
-      cfg.destinationLat,
-      cfg.destinationLon
-    );
+    // 1. Live Open-Meteo weather check (real HTTP via @kit.NetworkKit, zero API key),
+    //    only when the destination coordinates are known.
+    const hasDestination: boolean = !Number.isNaN(cfg.destinationLat) && !Number.isNaN(cfg.destinationLon);
+    const weather: WeatherSnapshot | null = hasDestination
+      ? await TripWatchService.fetchLiveWeather(cfg.destinationLat, cfg.destinationLon)
+      : null;
     report.weather = weather;
-    if (weather !== null) {
+    if (!hasDestination) {
+      notes.push('weather=skipped(no destination coordinates)');
+    } else if (weather !== null) {
       notes.push(`weather=${weather.label} ${weather.temperatureC.toFixed(1)}C wind=${weather.windSpeedKmh.toFixed(0)}km/h`);
     } else {
       notes.push('weather=unavailable');
@@ -477,7 +475,8 @@ export class TripWatchService {
       healReq = {
         session_id: cfg.sessionId,
         trigger: 'weather_alert',
-        detail: `${weather.label} (${weather.temperatureC.toFixed(1)}°C, ${weather.windSpeedKmh.toFixed(0)} km/h) at ${cfg.destinationName}`
+        detail: `${weather.label} (${weather.temperatureC.toFixed(1)}°C, ${weather.windSpeedKmh.toFixed(0)} km/h)` +
+          (cfg.destinationName.length > 0 ? ` at ${cfg.destinationName}` : '')
       };
     }
 
@@ -680,11 +679,12 @@ export class TripWatchService {
   // SIMULATED: triggers the exact same flight_delay Self-Heal pipeline for stage demos or when no flight API key is set.
   static simulateFlightDelay(
     sessionId: string = '',
-    flightCode: string = 'LH123',
+    flightCode: string = '',
     delayMinutes: number = 120
   ): HealRequest {
     const effectiveSession: string = sessionId.length > 0 ? sessionId : TripWatchService.config.sessionId;
-    const effectiveFlight: string = flightCode.length > 0 ? flightCode : 'LH123';
+    const knownFlight: string = flightCode.length > 0 ? flightCode : TripWatchService.config.flightCode;
+    const effectiveFlight: string = knownFlight.length > 0 ? knownFlight : 'Flight';
     const req: HealRequest = {
       session_id: effectiveSession,
       trigger: 'flight_delay',
@@ -715,13 +715,17 @@ export class TripWatchService {
   // SIMULATED: triggers the exact same weather_alert Self-Heal pipeline for stage demos.
   static simulateWeatherAlert(
     sessionId: string = '',
-    detail: string = 'Heavy snowfall (-7.5°C, 55 km/h) at St. Anton am Arlberg (simulated)'
+    detail: string = ''
   ): HealRequest {
     const effectiveSession: string = sessionId.length > 0 ? sessionId : TripWatchService.config.sessionId;
+    const dest: string = TripWatchService.config.destinationName;
+    const effectiveDetail: string = detail.length > 0
+      ? detail
+      : `Heavy snowfall (-7.5°C, 55 km/h)${dest.length > 0 ? ' at ' + dest : ''} (simulated)`;
     const req: HealRequest = {
       session_id: effectiveSession,
       trigger: 'weather_alert',
-      detail: detail
+      detail: effectiveDetail
     };
     const weather: WeatherSnapshot = new WeatherSnapshot();
     weather.temperatureC = -7.5;
@@ -737,7 +741,7 @@ export class TripWatchService {
     report.checkedAtIso = new Date().toISOString();
     report.weather = weather;
     report.triggeredHeal = req;
-    report.note = `SIMULATED weather alert: ${detail}`;
+    report.note = `SIMULATED weather alert: ${effectiveDetail}`;
     TripWatchService.lastReport = report;
 
     p2Warn(TAG, `SIMULATED weather_alert fired: ${req.detail}`);
@@ -800,12 +804,11 @@ export class TripWatchService {
       const cfg: TripWatchConfig = new TripWatchConfig();
       cfg.sessionId = sessionId;
       cfg.flightCode = typeof parsed.flightCode === 'string' ? parsed.flightCode : '';
-      cfg.destinationName = (typeof parsed.destinationName === 'string' && parsed.destinationName.length > 0)
-        ? parsed.destinationName
-        : DEFAULT_DEST_NAME;
-      cfg.destinationLat = typeof parsed.destinationLat === 'number' ? parsed.destinationLat : DEFAULT_DEST_LAT;
-      cfg.destinationLon = typeof parsed.destinationLon === 'number' ? parsed.destinationLon : DEFAULT_DEST_LON;
-      cfg.baselineTempC = typeof parsed.baselineTempC === 'number' ? parsed.baselineTempC : 5.0;
+      cfg.destinationName = typeof parsed.destinationName === 'string' ? parsed.destinationName : '';
+      // NaN is persisted as null and restored as NaN (unknown).
+      cfg.destinationLat = typeof parsed.destinationLat === 'number' ? parsed.destinationLat : NaN;
+      cfg.destinationLon = typeof parsed.destinationLon === 'number' ? parsed.destinationLon : NaN;
+      cfg.baselineTempC = typeof parsed.baselineTempC === 'number' ? parsed.baselineTempC : NaN;
       cfg.baselineIsWinter = parsed.baselineIsWinter === true;
       cfg.pollIntervalMs = (typeof parsed.pollIntervalMs === 'number' && parsed.pollIntervalMs >= 5000)
         ? parsed.pollIntervalMs

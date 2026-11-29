@@ -47,6 +47,7 @@ import {
   STUDIO_STOPS_MID,
   STUDIO_STOPS_TOP,
   countdownLabel,
+  currencySymbol,
   formatMoney,
   formatPriceLabel,
   parsePrice,
@@ -918,7 +919,7 @@ struct SixtHomePage {
   private perDayCents(): string {
     const p: PriceValue | null = this.price();
     const cents: string = this.perDay().toFixed(2).split('.')[1];
-    return `.${cents} ${p !== null ? formatMoney(0, p.code).split(' ')[1] ?? '€' : '€'}`;
+    return `.${cents} ${p !== null ? currencySymbol(p.code).trim() : ''}`;
   }
 
   private perDayLabel(): string {

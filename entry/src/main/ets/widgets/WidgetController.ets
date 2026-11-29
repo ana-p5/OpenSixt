@@ -7,7 +7,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BackendConfig } from '../common/BackendConfig';
 import { TripApi } from '../common/TripApi';
-import { ConfigOption, LiveViewData, TripState } from '../common/Types';
+import { ConfigOption, TripState } from '../common/Types';
 import { formatMoney, parsePrice, PriceValue, rentalDays, SHOWCASE_PHOTO, tripTime } from '../components/Theme';
 import { CalendarService } from '../services/CalendarService';
 import { PermissionService } from '../services/PermissionService';
@@ -20,8 +20,6 @@ const KEY_SESSION_ID = 'session_id';
 const KEY_FORM_IDS = 'form_ids';
 const KEY_LIVE_FORM_IDS = 'live_form_ids';
 const KEY_LAST_VIEW = 'last_view';
-const KEY_MOCK_STATUS = 'mock_status';
-const KEY_MOCK_SWAPPED = 'mock_swapped';
 const KEY_SEARCH_STATE = 'search_state';
 const KEY_SEARCH_STARTED = 'search_started';
 const KEY_SEARCH_ERROR = 'search_error';
@@ -374,23 +372,16 @@ export class WidgetController {
       hilog.warn(DOMAIN, TAG, 'Ignoring unknown widget action "%{public}s"', action);
       return;
     }
+    const config = BackendConfig.load(ctx);
+    if (config.useMock) {
+      // No backend configured: there is no trip to confirm or swap (no local stand-in trip).
+      hilog.warn(DOMAIN, TAG, 'Ignoring "%{public}s": backend URL not set', action);
+      await WidgetController.push(ctx, formId, WidgetController.cachedView(ctx), false);
+      return;
+    }
     const busyView = WidgetController.cachedView(ctx);
     busyView.busy = true;
     await WidgetController.push(ctx, formId, busyView, false);
-
-    const config = BackendConfig.load(ctx);
-    if (config.useMock) {
-      if (action === ACTION_CONFIRM) {
-        TripSessionStore.write(ctx, KEY_MOCK_STATUS, 'confirmed');
-      } else {
-        TripSessionStore.write(ctx, KEY_MOCK_SWAPPED, true);
-      }
-      await WidgetController.refreshAll(ctx);
-      if (action === ACTION_CONFIRM) {
-        await WidgetController.animateLiveForms(ctx);
-      }
-      return;
-    }
 
     const sessionId = TripSessionStore.getSessionId(ctx, config);
     const api = new TripApi(config.baseUrl);
@@ -585,7 +576,8 @@ export class WidgetController {
   private static async loadView(ctx: common.Context): Promise<WidgetView> {
     const config = BackendConfig.load(ctx);
     if (config.useMock) {
-      return WidgetController.mockView(ctx);
+      // No backend configured: show the shared local state, like the app (no stand-in trip).
+      return WidgetController.cachedView(ctx);
     }
     // Only a found / booked trip is refreshed from the backend; "Get my car", searching and
     // error are local states shared with the app (no backend demo session resurrects a trip).
@@ -689,55 +681,6 @@ export class WidgetController {
       return value ?? '';
     }
     return `${months[Number.parseInt(m[1]) - 1]} ${Number.parseInt(m[2])} ${m[3]}`;
-  }
-
-  // MOCK DATA: Live View payload matching mockView().
-  static mockLiveView(): LiveViewData {
-    const data: LiveViewData = {
-      active: true,
-      capsule_text: 'SIXT · Staged 19:00',
-      title: 'BMW X3 xDrive Staged',
-      subtitle: 'MUC Airport · 19:00 · 358.08 EUR',
-      progress_percent: 50,
-      alert_banner: ''
-    };
-    return data;
-  }
-
-  // MOCK DATA: local stand-in for GET /v1/trip when backend.json sets use_mock: true.
-  private static mockView(ctx: common.Context): WidgetView {
-    const confirmed = TripSessionStore.getString(ctx, KEY_MOCK_STATUS, 'staged') === 'confirmed';
-    const swapped = TripSessionStore.getBool(ctx, KEY_MOCK_SWAPPED, false);
-    const view = new WidgetView();
-    view.hasTrip = true;
-    view.isMock = true;
-    view.sessionId = 'mock-session';
-    view.status = confirmed ? 'confirmed' : 'staged';
-    view.badge = confirmed ? 'CONFIRMED' : 'STAGED';
-    view.carTitle = swapped ? 'Porsche Cayenne' : 'BMW X3 xDrive';
-    view.carSubtitle = 'SUV · Automatic';
-    view.totalPrice = swapped ? '707.08 EUR' : '358.08 EUR';
-    view.pickupSummary = 'MUC Airport · Thu 19:00';
-    view.pickupAt = '2026-12-03 19:00';
-    view.returnAt = '2026-12-06 18:00';
-    view.dateRange = 'Dec 3 19:00 → Dec 6 18:00';
-    view.primaryCta = confirmed ? 'Unlock Key' : 'Confirm';
-    view.upgradeHint = (swapped || confirmed) ? '' : 'Swap to Porsche Cayenne?';
-    view.swapOfferId = (swapped || confirmed) ? '' : 'mock-upgrade';
-    view.tripTitle = 'St. Anton am Arlberg, Austria';
-    view.weatherLabel = 'Moderate snowfall · -6.2°C';
-    view.routeLabel = '216 km · 2h 42m · Austria';
-    view.addonsLabel = 'All Inclusive Protection · Ski rack · Snow chains';
-    view.bayHint = confirmed ? 'MUC T2 · Deck P20 · Bay 14' : '';
-    view.isWinter = true;
-    view.aiSignals = '9 signals · 0 PII · MUC Airport · 4 pax · Ski gear';
-    view.aiReason = '4 seats, room for ski gear, automatic only.';
-    view.liveActive = true;
-    view.liveCapsule = confirmed ? 'SIXT · Bay 14' : 'SIXT · Staged 19:00';
-    view.liveTitle = `${view.carTitle} ${confirmed ? 'Ready' : 'Staged'}`;
-    view.liveSubtitle = `MUC Airport · 19:00 · ${view.totalPrice}`;
-    view.liveProgress = confirmed ? 85 : 50;
-    return view;
   }
 
   private static async pushAll(ctx: common.Context, view: WidgetView, remember: boolean = true): Promise<void> {

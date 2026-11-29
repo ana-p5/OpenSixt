@@ -17,7 +17,7 @@ flowchart TD
         subgraph Context["On-Device Context & Privacy Firewall"]
             CAL["CalendarService — @kit.CalendarKit"]
             OCR["MediaVisionService — @kit.MediaLibraryKit + @kit.CoreVisionKit"]
-            LOC["LocationService — @kit.LocationKit GPS + MUC Geofence"]
+            LOC["LocationService — @kit.LocationKit GPS + reverse geocoding"]
             SHR["ShareService — @kit.ShareKit Want + Knock-to-Share"]
             MEM["AgentMemoryService — 3rd-Party AI Memories"]
             FW["PrivacyFirewall — Local PII Scrub · Clutter Filter · 0 Photos Sent"]
@@ -87,11 +87,13 @@ flowchart TD
 
 ## Real vs. Simulated Capabilities
 
+**No local fallback values:** when the phone does not know something (pickup station, times, driver age, language, currency, destination), the app sends or shows it empty and the backend applies its own defaults. One exception: without a written pickup place, the phone's current place (GPS) is used as the pickup. Fixed demo data exists only in the test profiles and the labeled demo/simulate buttons.
+
 | Capability | Status | Implementation Details |
 | --- | --- | --- |
-| **Calendar read, writeback & in-place update** | **Real** | `@kit.CalendarKit` reads upcoming 14-day events, writes confirmed SIXT rentals, and updates existing events in place on Self-Heal (`updateEvent`). No demo fallback: if permission is denied or the calendar is empty, no calendar events are sent. |
+| **Calendar read, writeback & in-place update** | **Real** | `@kit.CalendarKit` reads upcoming 14-day events, writes confirmed SIXT rentals, and updates existing events in place on Self-Heal (`updateEvent`). No demo fallback: if permission is denied or the calendar is empty, no calendar events are sent; an event without a valid start or end time is sent with an empty `start_iso`/`end_iso` (no made-up times), and a rental without a valid pickup time is not written. |
 | **Photo selection & On-device OCR** | **Real** | `@kit.MediaLibraryKit` (`PhotoViewPicker`) + `@kit.CoreVisionKit` `textRecognition` runs strictly on-device; raw images never leave the phone (`photos: []`). Fictional test-profile screenshots (`rawfile/demo/*.png`, banner "DEMO DATA - NOT REAL · PROFILE <ID>") are saved to the gallery when a test profile is loaded (`⋯` → Test profiles, `services/TripProfiles.ets`); the library search only uses demo screenshots of the loaded profile. **Get my car** (`TripPlanner.collectPhotos`) first asks for full photo library access (`ohos.permission.READ_IMAGEVIDEO`): if granted, `MediaVisionService.scanRecentLibrary` reads the text of up to 50 of the newest photos from the last 14 days on the phone and keeps the 3 strongest trip photos (≤ 400 characters each); without full access, only photos added via `⋯` → **Add trip photos** are used (no picker opens during Get my car). READ_IMAGEVIDEO is `system_basic` + ACL: whether an auto-signed debug build can install and use it is **unverified**; if the HAP fails to install, remove it from `module.json5`. |
-| **GPS, reverse geocoding & MUC geofence** | **Real** | `@kit.LocationKit` (`getCurrentLocation`, `getAddressesFromLocation`, GNSS geofence around Munich Airport). No simulated fallback: when location permission or the location switch is off, or there is no GPS fix, the request carries `location: null` (the One Tap widget, running in the background, uses the last real location instead). |
+| **GPS & reverse geocoding** | **Real** | `@kit.LocationKit` (`getCurrentLocation`, `getAddressesFromLocation`); no geofence, so `geofence_event` is always `""`. No simulated fallback: when location permission or the location switch is off, or there is no GPS fix, the request carries `location: null` (the One Tap widget, running in the background, uses the last real location instead). |
 | **Share receiver & Knock-to-Share** | **Real (with button fallback)** | `@kit.ShareKit` (`systemShare` incoming Wants + `harmonyShare` Knock-to-Share registration). Because emulators lack NFC/NearLink hardware, the Cockpit also exposes a one-tap **Add Co-Driver (`AD`)** button executing the same `POST /v1/copilot` call. |
 | **On-device AI needs extraction** | **Real + Rule Fallback** | `@kit.DataAugmentationKit` `localChatModel` checked via `canIUse('SystemCapability.DataAugmentation.LocalChatModel')`. Transparent EN/DE keyword rules run automatically on unsupported devices/emulators; UI labels **On-device AI** vs. **Rule-based**. |
 | **Voice Co-Pilot (ASR)** | **Real + Text/Chip Fallback** | `@kit.CoreSpeechKit` `speechRecognizer` (`ohos.permission.MICROPHONE`); no text-to-speech. Gracefully degrades on emulators without speech engines; Quick-Action chips and text input remain available at all times. |
@@ -147,6 +149,7 @@ Edit `entry/src/main/resources/rawfile/backend.json`:
 ```
 - Set `"fast_mock": true` for `<50 ms` deterministic mock responses (labeled `MOCK DATA`).
 - Set `"fast_mock": false` to run against live **SIXT Stage MCP**.
+- Without a backend URL (or with `"use_mock": true`) the app and widgets send no requests and show no stand-in trip.
 
 Option B — runtime override (no rebuild required):
 - Open the app → **Settings** (or **Widgets & Live View panel**) → enter the current backend URL (e.g., an active LAN IP or tunnel URL) and toggle `fast_mock`. Values persist in cross-process `ArkData` preferences (`sixt_backend`) and are immediately visible to both the main app and the `:form` widget extension.

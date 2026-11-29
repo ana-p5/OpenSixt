@@ -24,7 +24,7 @@ export struct CarBrowseSheet {
 
   onClose: () => void = (): void => {};
 
-  @State pickupLocation: string = 'Munich Airport';
+  @State pickupLocation: string = ''; // '' = the backend picks the station
   @State filterAutomatic: boolean = true;
   @State filterEvOnly: boolean = false;
   @State filterSuv: boolean = false;
@@ -47,7 +47,7 @@ export struct CarBrowseSheet {
   private buildRequest(page: number, append: boolean): CarSearchRequest {
     const groups: string[] = this.filterSuv ? ['SUV', 'MIDSIZE_SUV', 'LUXURY_SUV'] : [];
     return {
-      pickup_location: this.pickupLocation.trim().length > 0 ? this.pickupLocation.trim() : 'Munich Airport',
+      pickup_location: this.pickupLocation.trim(),
       return_location: '',
       pickup_date: '',
       return_date: '',
@@ -62,8 +62,8 @@ export struct CarBrowseSheet {
       car_group_types: groups,
       max_price: 0,
       sort: 'price_asc',
-      driver_age: 29,
-      language: 'en',
+      driver_age: 0,
+      language: '',
       page: page,
       offer_matrix_id: append ? this.offerMatrixId : '',
       fast_mock: this.fastMock
@@ -220,7 +220,7 @@ export struct CarBrowseSheet {
 
       // Location + Search trigger
       Row({ space: 8 }) {
-        TextInput({ text: this.pickupLocation, placeholder: 'Pickup station (e.g. Munich Airport)' })
+        TextInput({ text: this.pickupLocation, placeholder: 'Pickup station or city' })
           .layoutWeight(1)
           .height(38)
           .fontSize(13)

@@ -3,14 +3,12 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { calendarManager } from '@kit.CalendarKit';
 import { CalendarEventInput } from '../common/Types';
 import { ContextResult } from './ContextResult';
-import { demoCalendarEvents } from './DemoFixtures';
 import { p2Error, p2Info, p2Warn } from './P2Log';
 import { CALENDAR_PERMISSIONS, PermissionService } from './PermissionService';
 
 const TAG: string = 'Calendar';
 const DEFAULT_DAYS_AHEAD: number = 14;
 const MS_PER_DAY: number = 24 * 60 * 60 * 1000;
-const DEFAULT_EVENT_DURATION_MS: number = 2 * 60 * 60 * 1000;
 
 function pad2(n: number): string {
   return n < 10 ? `0${n}` : `${n}`;
@@ -32,9 +30,15 @@ function toIso8601(ms: number): string {
   return `${year}-${month}-${day}T${hour}:${minute}:${second}${sign}${offHours}:${offMins}`;
 }
 
-function parseIsoMs(iso: string, fallbackMs: number): number {
-  const parsed: number = Date.parse(iso);
-  return Number.isNaN(parsed) ? fallbackMs : parsed;
+// [startMs, endMs] for a calendar write, or null without a valid start time (no made-up
+// start). Without a valid end time the event ends at its start (no made-up duration).
+function eventTimes(event: CalendarEventInput): number[] | null {
+  const startMs: number = Date.parse(event.start_iso);
+  if (Number.isNaN(startMs)) {
+    return null;
+  }
+  const endMs: number = Date.parse(event.end_iso);
+  return [startMs, !Number.isNaN(endMs) && endMs > startMs ? endMs : startMs];
 }
 
 // Reads upcoming trip events (-> SenseRequest.calendar_events), writes back
@@ -106,13 +110,14 @@ export class CalendarService {
             const locStr: string = (ev.location !== undefined && ev.location.location !== undefined)
               ? ev.location.location.trim()
               : '';
-            const startMs: number = ev.startTime > 0 ? ev.startTime : nowMs;
-            const endTimeMs: number = ev.endTime > startMs ? ev.endTime : startMs + DEFAULT_EVENT_DURATION_MS;
+            // Missing times stay '' (no made-up start or duration); the backend fills them in.
+            const hasStart: boolean = ev.startTime > 0;
+            const hasEnd: boolean = hasStart && ev.endTime > ev.startTime;
             const mapped: CalendarEventInput = {
               title: title,
               location: locStr,
-              start_iso: toIso8601(startMs),
-              end_iso: toIso8601(endTimeMs)
+              start_iso: hasStart ? toIso8601(ev.startTime) : '',
+              end_iso: hasEnd ? toIso8601(ev.endTime) : ''
             };
             collected.push(mapped);
           }
@@ -143,21 +148,6 @@ export class CalendarService {
     }
   }
 
-  // Writes the demo events into the device calendar through @kit.CalendarKit,
-  // so readUpcoming() returns predictable real device data during a stage demo.
-  static async seedDemoEvents(ctx: common.Context): Promise<number> {
-    const events: CalendarEventInput[] = demoCalendarEvents();
-    let written: number = 0;
-    for (const ev of events) {
-      const ok: boolean = await CalendarService.writeBack(ctx, ev);
-      if (ok) {
-        written += 1;
-      }
-    }
-    p2Info(TAG, `seedDemoEvents wrote ${written}/${events.length} event(s)`);
-    return written;
-  }
-
   // Writes a CalendarEventInput into the default HarmonyOS Calendar.
   static async writeBack(ctx: common.Context, event: CalendarEventInput): Promise<boolean> {
     try {
@@ -168,10 +158,13 @@ export class CalendarService {
         return false;
       }
 
-      const nowMs: number = Date.now();
-      const startMs: number = parseIsoMs(event.start_iso, nowMs + 60 * 60 * 1000);
-      const endMs: number = parseIsoMs(event.end_iso, startMs + DEFAULT_EVENT_DURATION_MS);
-      const safeEndMs: number = endMs > startMs ? endMs : startMs + DEFAULT_EVENT_DURATION_MS;
+      const times: number[] | null = eventTimes(event);
+      if (times === null) {
+        p2Warn(TAG, `no valid start time; not writing "${event.title}"`);
+        return false;
+      }
+      const startMs: number = times[0];
+      const safeEndMs: number = times[1];
 
       const mgr: calendarManager.CalendarManager = calendarManager.getCalendarManager(ctx);
       const calendar: calendarManager.Calendar = await mgr.getCalendar();
@@ -220,10 +213,13 @@ export class CalendarService {
         return false;
       }
 
-      const nowMs: number = Date.now();
-      const startMs: number = parseIsoMs(event.start_iso, nowMs + 60 * 60 * 1000);
-      const endMs: number = parseIsoMs(event.end_iso, startMs + DEFAULT_EVENT_DURATION_MS);
-      const safeEndMs: number = endMs > startMs ? endMs : startMs + DEFAULT_EVENT_DURATION_MS;
+      const times: number[] | null = eventTimes(event);
+      if (times === null) {
+        p2Warn(TAG, `no valid start time; not writing "${event.title}"`);
+        return false;
+      }
+      const startMs: number = times[0];
+      const safeEndMs: number = times[1];
 
       const mgr: calendarManager.CalendarManager = calendarManager.getCalendarManager(ctx);
       const calendar: calendarManager.Calendar = await mgr.getCalendar();

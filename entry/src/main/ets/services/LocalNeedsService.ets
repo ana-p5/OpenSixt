@@ -169,7 +169,7 @@ interface RawNeeds {
 class Corpus {
   lines: string[] = [];
   events: CalendarEventInput[] = [];
-  placeHint: string = '';
+  placeHint: string = ''; // Reverse-geocoded current place, or ''
 }
 
 const COUNTRY_WORDS: string[][] = [
@@ -220,7 +220,7 @@ function buildCorpus(req: SenseRequest): Corpus {
     corpus.lines.push(`Said: ${req.voice_prompt}`);
   }
   if (req.location !== null) {
-    corpus.placeHint = req.location.place_hint;
+    corpus.placeHint = req.location.place_hint.trim();
     if (corpus.placeHint.length > 0) {
       corpus.lines.push(`Current place: ${corpus.placeHint}`);
     }
@@ -393,6 +393,8 @@ export class LocalNeedsService {
       '"winter": true or false, "luggage": "short text", "destination": "place", ' +
       '"cross_border_country": "country name or empty", "pickup_place": "place", ' +
       '"pickup_time": "date and time", "return_time": "date and time"}\n' +
+      'For pickup_place use a place written in the notes; use the Current place only if the notes ' +
+      'name no pickup place. Leave a value empty if the notes do not give it.\n' +
       'Notes:\n' + notes;
   }
 
@@ -535,8 +537,12 @@ export class LocalNeedsService {
       needs.destination = cleanText(destMatch[1].split('|')[0]);
     }
 
-    if (new RegExp('munich airport|\\bmuc\\b|flughafen münchen', 'i').test(text)) {
-      needs.pickupPlace = 'Munich Airport (MUC)';
+    // Pickup place: the written location of the trip event (the same event that gives the
+    // times); only without one, the phone's current place. Never a fixed station: with
+    // neither, it stays '' and the backend picks the station.
+    const eventLocation: string = corpus.events.length > 0 ? cleanText(corpus.events[0].location) : '';
+    if (eventLocation.length > 0) {
+      needs.pickupPlace = eventLocation;
     } else if (corpus.placeHint.length > 0) {
       needs.pickupPlace = corpus.placeHint;
     }
