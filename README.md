@@ -1,15 +1,46 @@
 # OpenSixt — SIXT Sixth Sense (HarmonyOS NEXT)
 
-**SIXT Sixth Sense** is a native HarmonyOS NEXT ArkTS application targeting **API 23 (`6.1.0(23)`, API 20+ compatible)** that turns scattered on-device trip clues into an instant, privacy-preserving SIXT car booking, voice-driven Co-Pilot, and proactive self-healing rental assistant.
+**TL;DR:** Native **HarmonyOS NEXT** (API 23 / 20+) app (`entry/`) + zero-dependency Python backend (`hack26/`) that senses your upcoming trip on-device and books a tailored SIXT car in one tap — in-app or from the home-screen widget.
 
-- **Lead challenge theme:** **Intelligence** (paired with **Unification** across HarmonyOS widgets, Live View, Knock-to-Share, and distributed continuation)
-- **Target platform:** HarmonyOS NEXT (`runtimeOS: HarmonyOS`, `compatibleSdkVersion` / `targetSdkVersion`: `6.1.0(23)`)
-- **UI design spec:** Strict zero-to-one-click booking surface defined in [UI_SPEC.md](UI_SPEC.md)
-- **Backend contract:** `v1` flat strict-ArkTS DTOs defined in [api_contract.md](api_contract.md) and mirrored verbatim in `entry/src/main/ets/common/Types.ets`
+- **Challenge theme:** **Intelligence** (paired with **Unification**: FormKit widgets, Knock-to-Share, distributed `onContinue`)
+- **Prebuilt package:** `entry/build/default/outputs/default/entry-default-signed.hap`
+- **Docs:** [UI_SPEC.md](UI_SPEC.md) · [api_contract.md](api_contract.md) · [AI_WORKFLOW.md](AI_WORKFLOW.md) · [hack26/README.md](hack26/README.md)
+
+## How It Works (Short Version)
+
+1. **On-device sensing (`entry/`):** Reads Calendar (`CalendarKit`), photo OCR (`CoreVisionKit`), GPS (`LocationKit`), and shared items. `PrivacyFirewall` strips PII locally (**0 raw photos uploaded**) and `LocalNeedsService` (`localChatModel` + EN/DE rule fallback) extracts trip needs.
+2. **Backend orchestration (`hack26/`):** Thin Python 3.13 stdlib server calls Nominatim/OSRM/Open-Meteo + **SIXT Stage MCP** (`/v1/sense`, `/v1/copilot`) to stage the best car, protection, mileage, and add-ons — synced between the app and FormKit widgets.
+3. **Confirm & self-heal:** One tap confirms the booking (`/v1/confirm`), writes it to HarmonyOS Calendar, starts the pickup countdown & simulated key, and runs a `WorkScheduler` watchdog that self-heals on flight delays or bad weather (`/v1/heal`).
+
+## Quick Start
+
+### 1. Backend (`hack26/` — Python 3.13, zero `pip` installs)
+```bash
+cd hack26
+cp .env.example .env            # optional: set LLM_GW_API_KEY
+HOST=0.0.0.0 PORT=8765 ./run.sh # serves /v1/* on :8765
+# Optional HTTPS tunnel for phone/emulator:
+cloudflared tunnel --url http://127.0.0.1:8765
+```
+
+### 2. Frontend (`entry/` — HarmonyOS NEXT, DevEco Studio / SDK `6.1.0(23)`)
+```bash
+# Install the prebuilt signed .hap:
+hdc install entry/build/default/outputs/default/entry-default-signed.hap
+
+# Or build & run from source:
+cp entry/src/main/resources/rawfile/backend.example.json entry/src/main/resources/rawfile/backend.json
+# Edit backend.json -> set "base_url" (and "fast_mock": false for live SIXT Stage, true for <50ms mock)
+NODE_OPTIONS=--dns-result-order=ipv4first devecocli build
+devecocli run --skip-build --module entry --device <serial>
+```
+*(No rebuild needed to switch servers: open `⋯` → **Settings** in the app and set the backend URL at runtime.)*
 
 ---
 
-## Architecture
+## Detailed Architecture & Reference
+
+### Architecture
 
 ```mermaid
 flowchart TD
