@@ -367,13 +367,32 @@ struct SixtHomePage {
     }
   }
 
-  private async swapDreamUpgrade(): Promise<void> {
-    if (this.busy || this.activeTrip === null || this.activeTrip.dream_upgrade === null) {
+  // SIXT website offer list prefilled with this trip's pickup station and dates (no account data).
+  // Parameter names follow the public sixt.com booking funnel URL. The branch is passed by name
+  // only: TripState has no SIXT location id yet, so the site may ask the user to confirm the branch.
+  private sixtOffersUrl(trip: TripState): string {
+    const iso = (t: string): string => encodeURIComponent(t.trim().replace(' ', 'T'));
+    const station: string = encodeURIComponent(trip.pickup_station);
+    const params: string[] = [
+      `zen_pu_title=${station}`,
+      `zen_do_title=${station}`,
+      `zen_pu_time=${iso(trip.pickup_at)}`,
+      `zen_do_time=${iso(trip.return_at)}`,
+      'zen_vehicle_type=car'
+    ];
+    return `https://www.sixt.com/betafunnel/#/offerlist?${params.join('&')}`;
+  }
+
+  private openSixtOffers(): void {
+    if (this.activeTrip === null) {
       return;
     }
-    const req: CopilotRequest = emptyCopilotRequest(this.activeTrip.session_id);
-    req.swap_offer_id = this.activeTrip.dream_upgrade.offer_id;
-    await this.runCopilotRequest(req);
+    const url: string = this.sixtOffersUrl(this.activeTrip);
+    p2Info(TAG, 'opening SIXT offer list on sixt.com');
+    this.ctx().openLink(url, { appLinkingOnly: false }).catch((err: Error) => {
+      this.quietNote = 'Could not open sixt.com';
+      p2Error(TAG, `openLink failed: ${JSON.stringify(err)}`);
+    });
   }
 
   private async runCopilotRequest(req: CopilotRequest): Promise<void> {
@@ -993,14 +1012,12 @@ struct SixtHomePage {
   stagedStage() {
     Column({ space: 16 }) {
       this.carCard()
-      if (this.activeTrip !== null && this.activeTrip.dream_upgrade !== null) {
-        Text(`Swap to ${this.activeTrip.dream_upgrade.title}`)
-          .fontSize(TYPE_SUB)
-          .fontColor(COLOR_ORANGE)
-          .onClick(() => {
-            this.swapDreamUpgrade();
-          })
-      }
+      Text('More options on sixt.com')
+        .fontSize(TYPE_SUB)
+        .fontColor(COLOR_ORANGE)
+        .onClick(() => {
+          this.openSixtOffers();
+        })
       Button(this.busy ? (this.busyLabel.length > 0 ? this.busyLabel : 'Booking…') : 'Book now',
         { type: ButtonType.Capsule })
         .ctaStyle(true)
