@@ -37,25 +37,8 @@ export class TripApi {
     return this.call(http.RequestMethod.POST, '/v1/confirm', JSON.stringify(body));
   }
 
-  // POST /v1/sense with a demo preset and no device context (used by the surfaces test screen).
   // POST /v1/sense
   sense(body: SenseRequest): Promise<TripState> {
-    return this.call(http.RequestMethod.POST, '/v1/sense', JSON.stringify(body));
-  }
-
-  senseDemo(deviceId: string, preset: string, fastMock: boolean): Promise<TripState> {
-    const body: SenseRequest = {
-      device_id: deviceId,
-      calendar_events: [],
-      ocr_texts: [],
-      photos: [],
-      location: null,
-      shared_items: [],
-      agent_memories: [],
-      voice_prompt: '',
-      demo_preset: preset,
-      fast_mock: fastMock
-    };
     return this.call(http.RequestMethod.POST, '/v1/sense', JSON.stringify(body));
   }
 

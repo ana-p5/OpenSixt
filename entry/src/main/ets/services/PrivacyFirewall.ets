@@ -39,7 +39,6 @@ const CLUTTER_KEYWORDS: string[] = [
 const TRIP_KEYWORDS: string[] = [
   'flight',
   'airport',
-  'muc',
   'train',
   'ice',
   'hotel',
@@ -53,19 +52,11 @@ const TRIP_KEYWORDS: string[] = [
   'weekend',
   'rental',
   'sixt',
-  'como',
-  'ikea',
-  'move',
-  'arlberg',
-  'anton',
-  'munich',
-  'austria',
-  'italy'
+  'move'
 ];
 
 export class PrivacyFirewallOptions {
   voicePrompt: string = ''; // From Person 4's speech input, or ''
-  demoPreset: string = '';  // '' | 'alpine_ski' | 'lake_como' | 'ikea_move'
   fastMock: boolean = false; // true = backend answers with its 50 ms mock
   agentMemories: string[] = []; // Optional extra third-party AI agent memories/instructions
 }
@@ -73,12 +64,10 @@ export class PrivacyFirewallOptions {
 export class FirewallResult {
   request: SenseRequest;
   privacy: PrivacySummary;
-  simulatedSources: string[]; // e.g. ['calendar', 'location'], for transparent UI labeling
 
-  constructor(request: SenseRequest, privacy: PrivacySummary, simulatedSources: string[]) {
+  constructor(request: SenseRequest, privacy: PrivacySummary) {
     this.request = request;
     this.privacy = privacy;
-    this.simulatedSources = simulatedSources;
   }
 }
 
@@ -162,7 +151,7 @@ export class PrivacyFirewall {
     return result.request;
   }
 
-  // Full aggregation returning SenseRequest + local PrivacySummary + simulatedSources disclosure.
+  // Full aggregation returning SenseRequest + local PrivacySummary.
   static async buildSenseWithReport(
     opts?: PrivacyFirewallOptions,
     ctx?: common.Context
@@ -183,17 +172,6 @@ export class PrivacyFirewall {
     const rawOcrTexts: string[] = MediaVisionService.ocrTexts();
     const rawShared: SharedItemInput[] = ShareService.pending();
     const rawAgentMemories: string[] = AgentMemoryService.memories().concat(effectiveOpts.agentMemories);
-
-    const simulatedSources: string[] = [];
-    if (calendarRes.simulated) {
-      simulatedSources.push('calendar');
-    }
-    if (locationRes.simulated) {
-      simulatedSources.push('location');
-    }
-    if (AgentMemoryService.hasSimulatedMemories()) {
-      simulatedSources.push('agent_memories');
-    }
 
     // Filter non-trip clutter while never discarding the only calendar signal.
     const keptCalendar: CalendarEventInput[] = [];
@@ -260,7 +238,7 @@ export class PrivacyFirewall {
       shared_items: sanitizedShared,
       agent_memories: sanitizedAgentMemories,
       voice_prompt: PrivacyFirewall.scrubPii(effectiveOpts.voicePrompt),
-      demo_preset: effectiveOpts.demoPreset,
+      demo_preset: '',
       fast_mock: effectiveOpts.fastMock
     };
 
@@ -296,9 +274,9 @@ export class PrivacyFirewall {
     p2Info(TAG, `assembled SenseRequest: scanned=${rawItemsScanned} clutter=${clutterDiscarded} ` +
       `pii_leaked=0 events=${keptCalendar.length} photos_scanned_locally=${rawPhotos.length} photos_uploaded=0 ` +
       `ocr=${sanitizedOcrTexts.length} shared=${sanitizedShared.length} ` +
-      `memories=${sanitizedAgentMemories.length} simulated=[${simulatedSources.join(',')}]`);
+      `memories=${sanitizedAgentMemories.length}`);
 
-    return new FirewallResult(request, privacy, simulatedSources);
+    return new FirewallResult(request, privacy);
   }
 
   // POST /v1/heal body for any contract trigger ("flight_delay" | "traffic_jam" | "weather_alert" | "geofence_arrival").

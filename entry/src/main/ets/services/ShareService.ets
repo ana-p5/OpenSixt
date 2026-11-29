@@ -177,7 +177,7 @@ export class ShareService {
 
   // Registers Knock-to-Share listener via @kit.ShareKit harmonyShare('knockShare').
   // When two phones knock, shares KnockSharePayload and fires onKnock with CopilotRequest(add_addon_code:"AD").
-  // Returns true if the native hardware listener is active; false if only simulateKnockShare() is available.
+  // Returns true if the native hardware listener is active.
   static registerKnockShare(
     onKnock: KnockCoDriverListener,
     payloadProvider?: KnockPayloadProvider
@@ -186,7 +186,7 @@ export class ShareService {
     ShareService.payloadProvider = payloadProvider !== undefined ? payloadProvider : null;
 
     if (!canIUse(CAP_HARMONY_SHARE)) {
-      p2Warn(TAG, 'HarmonyShare capability unavailable on this target; use simulateKnockShare()');
+      p2Warn(TAG, 'HarmonyShare capability unavailable on this target');
       return false;
     }
 
@@ -198,15 +198,11 @@ export class ShareService {
 
       const handler: NativeKnockHandler = (target: harmonyShare.SharableTarget): void => {
         const provider: KnockPayloadProvider | null = ShareService.payloadProvider;
-        const payload: KnockSharePayload | null = provider !== null ? provider() : null;
-        const sessionId: string = payload !== null ? payload.session_id : '';
-        const outgoing: KnockSharePayload = payload !== null ? payload : {
-          session_id: sessionId,
-          action: 'ADD_CO_DRIVER',
-          trip_title: 'SIXT Sixth Sense Trip',
-          car_title: 'Staged SIXT Vehicle',
-          split_estimate: ''
-        };
+        const outgoing: KnockSharePayload | null = provider !== null ? provider() : null;
+        if (outgoing === null || outgoing.session_id.length === 0) {
+          p2Warn(TAG, 'knockShare skipped: no active trip payload');
+          return;
+        }
 
         try {
           const shareData: systemShare.SharedData = new systemShare.SharedData({
@@ -239,7 +235,7 @@ export class ShareService {
       return true;
     } catch (err) {
       const bizErr: BusinessError = err as BusinessError;
-      p2Warn(TAG, `harmonyShare.on('knockShare') failed (code=${bizErr.code}); use simulateKnockShare()`);
+      p2Warn(TAG, `harmonyShare.on('knockShare') failed (code=${bizErr.code})`);
       return false;
     }
   }
@@ -256,22 +252,6 @@ export class ShareService {
     ShareService.nativeKnockHandler = null;
     ShareService.knockListener = null;
     ShareService.payloadProvider = null;
-  }
-
-  // SIMULATED: triggers the same co-driver flow as a real two-phone Knock-to-Share tap.
-  static simulateKnockShare(sessionId: string = ''): CopilotRequest {
-    const provider: KnockPayloadProvider | null = ShareService.payloadProvider;
-    const provided: KnockSharePayload | null = provider !== null ? provider() : null;
-    const effectiveSessionId: string = sessionId.length > 0
-      ? sessionId
-      : (provided !== null ? provided.session_id : '');
-    const req: CopilotRequest = ShareService.buildCoDriverRequest(effectiveSessionId);
-    p2Warn(TAG, `SIMULATED knockShare fired (session=${effectiveSessionId}, add_addon_code=${req.add_addon_code})`);
-    const listener: KnockCoDriverListener | null = ShareService.knockListener;
-    if (listener !== null) {
-      listener(req);
-    }
-    return req;
   }
 
   static pending(): SharedItemInput[] {

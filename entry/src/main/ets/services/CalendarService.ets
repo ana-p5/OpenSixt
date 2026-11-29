@@ -3,7 +3,6 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { calendarManager } from '@kit.CalendarKit';
 import { CalendarEventInput } from '../common/Types';
 import { ContextResult } from './ContextResult';
-import { demoCalendarEvents } from './DemoFixtures';
 import { p2Error, p2Info, p2Warn } from './P2Log';
 import { CALENDAR_PERMISSIONS, PermissionService } from './PermissionService';
 
@@ -141,21 +140,6 @@ export class CalendarService {
       p2Error(TAG, `readUpcoming failed: code=${bizErr.code} msg=${bizErr.message}`);
       return new ContextResult<CalendarEventInput[]>([], false, `no calendar: error (${bizErr.code ?? -1})`);
     }
-  }
-
-  // Writes the demo events into the device calendar through @kit.CalendarKit,
-  // so readUpcoming() returns predictable real device data during a stage demo.
-  static async seedDemoEvents(ctx: common.Context): Promise<number> {
-    const events: CalendarEventInput[] = demoCalendarEvents();
-    let written: number = 0;
-    for (const ev of events) {
-      const ok: boolean = await CalendarService.writeBack(ctx, ev);
-      if (ok) {
-        written += 1;
-      }
-    }
-    p2Info(TAG, `seedDemoEvents wrote ${written}/${events.length} event(s)`);
-    return written;
   }
 
   // Writes a CalendarEventInput into the default HarmonyOS Calendar.

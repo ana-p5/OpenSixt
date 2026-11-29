@@ -3,32 +3,15 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { geoLocationManager } from '@kit.LocationKit';
 import { DeviceLocationInput } from '../common/Types';
 import { ContextResult } from './ContextResult';
-import { DEMO_GEOFENCE_EVENT } from './DemoFixtures';
 import { p2Error, p2Info, p2Warn } from './P2Log';
 import { LOCATION_PERMISSIONS, PermissionService } from './PermissionService';
 
 const TAG: string = 'Location';
 
-export const MUC_AIRPORT_LAT: number = 48.3537;
-export const MUC_AIRPORT_LON: number = 11.7750;
-export const MUC_AIRPORT_RADIUS_M: number = 1500;
 const GEOFENCE_EXPIRATION_MS: number = 24 * 60 * 60 * 1000;
 const LOCATING_TIMEOUT_MS: number = 10000;
 
 export type GeofenceListener = (geofenceEvent: string) => void;
-export type SimpleGeofenceEnterCallback = () => void;
-
-function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const earthRadiusM: number = 6371000;
-  const toRad: number = Math.PI / 180;
-  const dLat: number = (lat2 - lat1) * toRad;
-  const dLon: number = (lon2 - lon1) * toRad;
-  const a: number = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) *
-    Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  const c: number = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return earthRadiusM * c;
-}
 
 function buildPlaceHint(addresses: geoLocationManager.GeoAddress[]): string {
   if (addresses.length === 0) {
@@ -50,13 +33,13 @@ function buildPlaceHint(addresses: geoLocationManager.GeoAddress[]): string {
 }
 
 // Current GPS + reverse geocoding (-> SenseRequest.location) and
-// MUC Airport GNSS geofence (-> POST /v1/heal), via @kit.LocationKit.
+// GNSS geofencing (-> POST /v1/heal), via @kit.LocationKit.
 export class LocationService {
   private static listener: GeofenceListener | null = null;
   private static lastEvent: string = '';
   private static activeFenceId: number = -1;
 
-  // Real fix -> SenseRequest.location: reverse-geocoded place hint + MUC Airport geofence check.
+  // Real fix -> SenseRequest.location: reverse-geocoded place hint + active geofence event if any.
   private static async describe(loc: geoLocationManager.Location): Promise<DeviceLocationInput> {
     let placeHint: string = '';
     try {
@@ -75,21 +58,11 @@ export class LocationService {
       p2Warn(TAG, `reverse geocoding failed: code=${bizErr.code} msg=${bizErr.message}`);
     }
 
-    const distToMucM: number = haversineMeters(loc.latitude, loc.longitude, MUC_AIRPORT_LAT, MUC_AIRPORT_LON);
-    let geofenceEvent: string = LocationService.lastEvent;
-    if (distToMucM <= MUC_AIRPORT_RADIUS_M) {
-      geofenceEvent = DEMO_GEOFENCE_EVENT;
-      LocationService.lastEvent = DEMO_GEOFENCE_EVENT;
-      if (placeHint.length === 0) {
-        placeHint = 'Munich Airport';
-      }
-    }
-
     const result: DeviceLocationInput = {
       latitude: loc.latitude,
       longitude: loc.longitude,
       place_hint: placeHint,
-      geofence_event: geofenceEvent
+      geofence_event: LocationService.lastEvent
     };
     return result;
   }
@@ -151,22 +124,26 @@ export class LocationService {
     }
   }
 
-  // Handoff contract method: registers MUC Airport geofence (48.3537, 11.7750, radius 1500m).
-  static async registerAirportGeofence(onEnter: SimpleGeofenceEnterCallback): Promise<boolean> {
-    return LocationService.startGeofence((_event: string) => {
-      onEnter();
-    });
-  }
-
-  // Registers GNSS geofence at Munich Airport; invokes onEvent with "ENTER_MUC_AIRPORT".
-  // Returns true if a real hardware GNSS geofence is active; false if only simulated trigger is available.
-  static async startGeofence(onEvent: GeofenceListener): Promise<boolean> {
+  // Registers a hardware GNSS geofence for the given coordinates and invokes onEvent with eventName.
+  static async startGeofence(
+    lat: number,
+    lon: number,
+    radiusM: number,
+    eventName: string,
+    onEvent: GeofenceListener
+  ): Promise<boolean> {
+    const cleanEvent: string = eventName.trim();
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(radiusM) || radiusM <= 0 ||
+      cleanEvent.length === 0) {
+      p2Warn(TAG, 'startGeofence skipped: invalid coordinates, radius, or eventName');
+      return false;
+    }
     LocationService.listener = onEvent;
     try {
       const granted: boolean = PermissionService.hasLocationPermissions() ||
         await PermissionService.ensurePermissions(LOCATION_PERMISSIONS);
       if (!granted || !geoLocationManager.isLocationEnabled()) {
-        p2Warn(TAG, 'startGeofence: location unavailable; listener ready for simulateGeofenceEnter()');
+        p2Warn(TAG, 'startGeofence skipped: location permission or switch unavailable');
         return false;
       }
 
@@ -175,9 +152,9 @@ export class LocationService {
       }
 
       const fence: geoLocationManager.Geofence = {
-        latitude: MUC_AIRPORT_LAT,
-        longitude: MUC_AIRPORT_LON,
-        radius: MUC_AIRPORT_RADIUS_M,
+        latitude: lat,
+        longitude: lon,
+        radius: radiusM,
         expiration: GEOFENCE_EXPIRATION_MS
       };
       const transitions: geoLocationManager.GeofenceTransitionEvent[] = [
@@ -194,10 +171,10 @@ export class LocationService {
           if (transition.transitionEvent ===
             geoLocationManager.GeofenceTransitionEvent.GEOFENCE_TRANSITION_EVENT_ENTER) {
             p2Info(TAG, `REAL geofence ENTER triggered (fenceId=${transition.geofenceId})`);
-            LocationService.lastEvent = DEMO_GEOFENCE_EVENT;
+            LocationService.lastEvent = cleanEvent;
             const currentListener: GeofenceListener | null = LocationService.listener;
             if (currentListener !== null) {
-              currentListener(DEMO_GEOFENCE_EVENT);
+              currentListener(cleanEvent);
             }
           }
         }
@@ -205,11 +182,11 @@ export class LocationService {
 
       const fenceId: number = await geoLocationManager.addGnssGeofence(fenceRequest);
       LocationService.activeFenceId = fenceId;
-      p2Info(TAG, `REAL MUC Airport geofence active (fenceId=${fenceId}, radius=${MUC_AIRPORT_RADIUS_M}m)`);
+      p2Info(TAG, `REAL geofence active (fenceId=${fenceId}, radius=${radiusM}m)`);
       return true;
     } catch (err) {
       const bizErr: BusinessError = err as BusinessError;
-      p2Warn(TAG, `addGnssGeofence unsupported/failed (code=${bizErr.code}): use simulateGeofenceEnter()`);
+      p2Warn(TAG, `addGnssGeofence unsupported/failed (code=${bizErr.code})`);
       return false;
     }
   }
@@ -232,21 +209,6 @@ export class LocationService {
   static stopGeofence(): void {
     LocationService.listener = null;
     LocationService.removeActiveFence();
-  }
-
-  // Handoff contract method: fires the airport geofence arrival handler for stage demos.
-  static simulateGeofenceEnter(): void {
-    LocationService.simulateArrival();
-  }
-
-  // SIMULATED: fires the same handler a real MUC airport geofence entry would.
-  static simulateArrival(): void {
-    p2Warn(TAG, `SIMULATED geofence event ${DEMO_GEOFENCE_EVENT}`);
-    LocationService.lastEvent = DEMO_GEOFENCE_EVENT;
-    const listener: GeofenceListener | null = LocationService.listener;
-    if (listener !== null) {
-      listener(DEMO_GEOFENCE_EVENT);
-    }
   }
 
   static lastGeofenceEvent(): string {

@@ -27,7 +27,6 @@ const TRIP_WORDS: RegExp = new RegExp(
     'check-?in|check-?out|hotel|chalet|apartment|airbnb|guests?|ski|lift ?pass|rental|ticket|train|' +
     'flug|abflug|ankunft|buchung|reservierung|bestätigung|gäste|unterkunft)\\b', 'gi');
 const FLIGHT_NUMBER: RegExp = new RegExp('\\b[A-Z]{2}\\s?\\d{2,4}\\b', 'g');
-const NON_ALPHANUMERIC: RegExp = new RegExp('[^A-Z0-9]', 'g');
 
 // Result of the full-library photo search, for logs and the UI.
 export class LibraryScanReport {
@@ -35,7 +34,6 @@ export class LibraryScanReport {
   scanned: number = 0; // photos whose text was read
   matched: number = 0; // of those, photos with trip text
   kept: number = 0; // passed on to the needs extraction
-  skippedDemo: number = 0; // demo screenshots of another (or no) test profile
   durationMs: number = 0;
 }
 
@@ -49,16 +47,6 @@ class TripPhotoText {
     this.hits = hits;
     this.order = order;
   }
-}
-
-// Test-profile screenshots (banner "DEMO DATA ... PROFILE <ID>") only count while that profile is
-// loaded, so leftovers of other profiles in the gallery do not mix into the trip.
-function isOtherDemo(text: string, activeTag: string): boolean {
-  const flat: string = text.toUpperCase().replace(NON_ALPHANUMERIC, '');
-  if (!flat.includes('DEMODATA')) {
-    return false;
-  }
-  return activeTag.length === 0 || !flat.includes(`PROFILE${activeTag}`);
 }
 
 // Number of trip words in a photo's text; 0 means not a trip photo. Flight numbers only add weight.
@@ -140,8 +128,8 @@ export class MediaVisionService {
       p2Error(TAG, `pickAndScanPhotos failed: code=${bizErr.code} msg=${bizErr.message}`);
       return new ContextResult<PhotoInput[]>(
         [],
-        true,
-        `fallback: picker/OCR unavailable (${bizErr.code ?? -1})`
+        false,
+        `picker/OCR unavailable (${bizErr.code ?? -1})`
       );
     }
   }
@@ -200,8 +188,7 @@ export class MediaVisionService {
   // Full-library photo search (needs ohos.permission.READ_IMAGEVIDEO): reads the text of the newest
   // photos from the last 14 days on this phone and keeps the strongest trip photos' text.
   // Nothing leaves the phone here; photos that are not trip-related are dropped right away.
-  // activeDemoTag: marker of the loaded test profile ('' = none, so all demo screenshots are skipped).
-  static async scanRecentLibrary(ctx: common.Context, activeDemoTag: string = ''): Promise<LibraryScanReport> {
+  static async scanRecentLibrary(ctx: common.Context): Promise<LibraryScanReport> {
     const report: LibraryScanReport = new LibraryScanReport();
     const started: number = Date.now();
     MediaVisionService.libraryTexts = [];
@@ -233,10 +220,6 @@ export class MediaVisionService {
         const asset: photoAccessHelper.PhotoAsset = await fetchResult.getObjectByPosition(i);
         const text: string = await MediaVisionService.readText(asset.uri);
         report.scanned += 1;
-        if (isOtherDemo(text, activeDemoTag)) {
-          report.skippedDemo += 1;
-          continue;
-        }
         const hits: number = tripHits(text);
         if (hits > 0) {
           found.push(new TripPhotoText(text, hits, i));
@@ -277,7 +260,7 @@ export class MediaVisionService {
     }
     report.durationMs = Date.now() - started;
     p2Info(TAG, `library scan (${LIBRARY_SCAN_DAYS} d): read ${report.scanned}, trip ${report.matched}, ` +
-      `kept ${report.kept}, other demo ${report.skippedDemo}, ${report.durationMs} ms${report.failed ? ' (failed)' : ''}`);
+      `kept ${report.kept}, ${report.durationMs} ms${report.failed ? ' (failed)' : ''}`);
     return report;
   }
 

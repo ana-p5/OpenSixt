@@ -8,7 +8,6 @@ import { MediaVisionService } from './MediaVisionService';
 import { p2Error, p2Info, p2Warn } from './P2Log';
 import { PermissionService } from './PermissionService';
 import { FirewallResult, PrivacyFirewall, PrivacyFirewallOptions } from './PrivacyFirewall';
-import { TripProfileService } from './TripProfiles';
 
 const TAG: string = 'Planner';
 const PHOTO_LIBRARY_PERMISSION: Permissions[] = ['ohos.permission.READ_IMAGEVIDEO'];
@@ -25,7 +24,6 @@ export class TripPlanResult {
   sentRequest: SenseRequest | null = null; // Exactly what left the device
   privacy: PrivacySummary | null = null; // On-device scan stats
   photosRead: number = 0;
-  simulatedSources: string[] = []; // Inputs that came from demo fallbacks
   trip: TripState | null = null;
   error: string = '';
 }
@@ -38,7 +36,7 @@ export class TripPlanner {
   private static async collectPhotos(ctx: common.UIAbilityContext): Promise<void> {
     const granted: boolean = await PermissionService.ensurePermissions(PHOTO_LIBRARY_PERMISSION, ctx);
     if (granted) {
-      await MediaVisionService.scanRecentLibrary(ctx, TripProfileService.activeTag(ctx));
+      await MediaVisionService.scanRecentLibrary(ctx);
       return;
     }
     p2Info(TAG, `no full photo access; using ${MediaVisionService.picked().length} photo(s) added by the user`);
@@ -82,12 +80,19 @@ export class TripPlanner {
     const fwOpts: PrivacyFirewallOptions = new PrivacyFirewallOptions();
     const collected: FirewallResult = await PrivacyFirewall.buildSenseWithReport(fwOpts, ctx);
     result.privacy = collected.privacy;
-    result.simulatedSources = collected.simulatedSources;
     result.photosRead = MediaVisionService.picked().length;
 
     onProgress(STEP_ANALYZE);
-    result.needs = await LocalNeedsService.extract(collected.request);
-    LocalNeedsService.saveCachedNeeds(ctx, result.needs, collected.request.agent_memories);
+    try {
+      result.needs = await LocalNeedsService.extract(collected.request);
+      LocalNeedsService.saveCachedNeeds(ctx, result.needs, collected.request.agent_memories);
+    } catch (err) {
+      const e: Error = err as Error;
+      result.error = e.message;
+      p2Error(TAG, `Local needs extraction failed: ${result.error}`);
+      onProgress(STEP_DONE);
+      return result;
+    }
 
     onProgress(STEP_SEND);
     const config: BackendConfig = BackendConfig.load(ctx);
