@@ -72,6 +72,8 @@ import { WidgetUpdater } from '../widgets/WidgetUpdater';
 
 const TAG: string = 'SixtHome';
 const MAX_PHOTOS: number = 5;
+// Searching: one icon's full turn; the three icons take turns.
+const SEARCH_SPIN_MS: number = 700;
 
 function isConfirmVoiceCommand(transcript: string): boolean {
   const low: string = transcript.trim().toLowerCase();
@@ -148,17 +150,21 @@ struct SixtHomePage {
   // Core booking state
   @State activeTrip: TripState | null = null;
   @State @Watch('onBusyChange') busy: boolean = false;
-  // Headlight brightness on the start screen (blinks while searching).
+  // SEARCHING label brightness (blinks while searching).
   @State lightLevel: number = 1;
+  // Searching: rotation of the location, calendar and photo icons (each spin adds 360°).
+  @State spinPin: number = 0;
+  @State spinCalendar: number = 0;
+  @State spinPhoto: number = 0;
+  private spinRun: number = 0;
   @State busyLabel: string = '';
   @State quietNote: string = '';
   @State carImageFailed: boolean = false;
   @State lastCarImageUrl: string = '';
 
-  // Voice ASR / TTS state
+  // Voice ASR state
   @State listening: boolean = false;
   @State partialTranscript: string = '';
-  @State autoTts: boolean = true;
   @State showVoiceFallbackSheet: boolean = false;
   @State voiceFallbackDraft: string = '';
 
@@ -227,7 +233,6 @@ struct SixtHomePage {
     }
     this.stopSharedPoll();
     VoiceCoPilotService.stopListening();
-    VoiceCoPilotService.stopSpeaking();
     ShareService.unregisterKnockShare();
     TripWatchService.stopForegroundTimer();
   }
@@ -265,7 +270,7 @@ struct SixtHomePage {
       if (trip !== null) {
         const current: TripState | null = this.activeTrip;
         if (current === null || current.session_id !== trip.session_id || current.status !== trip.status) {
-          this.applyTrip(trip, false, false);
+          this.applyTrip(trip, false);
         }
         this.keyLocked = WidgetController.isKeyLocked(ctx);
         return;
@@ -340,7 +345,7 @@ struct SixtHomePage {
     this.quietNote = '';
     try {
       const trip: TripState = await client.getTrip(sessionId);
-      await this.applyTrip(trip, true, false);
+      await this.applyTrip(trip, true);
     } catch (err) {
       p2Warn(TAG, `hydrateFromSession failed: ${(err as Error).message}`);
     } finally {
@@ -349,7 +354,7 @@ struct SixtHomePage {
     }
   }
 
-  private async applyTrip(trip: TripState, pushSurfaces: boolean, speakReply: boolean): Promise<void> {
+  private async applyTrip(trip: TripState, pushSurfaces: boolean): Promise<void> {
     const url: string = trip.vehicle.image_url;
     if (url !== this.lastCarImageUrl) {
       this.lastCarImageUrl = url;
@@ -382,10 +387,6 @@ struct SixtHomePage {
     }
     // Simulated key shared with the widget (a new trip starts locked).
     this.keyLocked = WidgetController.isKeyLocked(this.ctx());
-
-    if (speakReply && this.autoTts && trip.spoken_reply.length > 0) {
-      VoiceCoPilotService.speak(trip.spoken_reply);
-    }
   }
 
   private armConfirmedServices(trip: TripState): void {
@@ -404,7 +405,7 @@ struct SixtHomePage {
       (healReq: HealRequest, _report: WatchCheckReport) => {
         TripWatchService.executeAutoHeal(healReq, this.ctx()).then((healed: TripState | null) => {
           if (healed !== null) {
-            this.applyTrip(healed, false, true);
+            this.applyTrip(healed, false);
           }
         }).catch((err: Error) => {
           p2Warn(TAG, `auto-heal failed: ${err.message}`);
@@ -439,7 +440,7 @@ struct SixtHomePage {
       });
       if (res.trip !== null) {
         // TripPlanner already pushed the trip to the widgets (shared state = found).
-        await this.applyTrip(res.trip as TripState, false, true);
+        await this.applyTrip(res.trip as TripState, false);
       } else {
         failure = res.error.length > 0 ? res.error : 'No car found';
       }
@@ -479,7 +480,7 @@ struct SixtHomePage {
           p2Warn(TAG, `Calendar writeback warning: ${err.message}`);
         });
       }
-      await this.applyTrip(confirmed, true, true);
+      await this.applyTrip(confirmed, true);
       this.nowMs = Date.now();
       this.showBookingDone = true;
       p2Info(TAG, `booked reservation=${confirmed.reservation_id}`);
@@ -534,7 +535,7 @@ struct SixtHomePage {
     this.quietNote = '';
     try {
       const updated: TripState = await client.copilot(req);
-      await this.applyTrip(updated, true, true);
+      await this.applyTrip(updated, true);
     } catch (err) {
       this.quietNote = (err as Error).message;
     } finally {
@@ -575,7 +576,7 @@ struct SixtHomePage {
     this.optionsNote = '';
     try {
       const updated: TripState = await client.copilot(req);
-      await this.applyTrip(updated, true, false);
+      await this.applyTrip(updated, true);
     } catch (err) {
       this.optionsNote = (err as Error).message;
     } finally {
@@ -685,7 +686,7 @@ struct SixtHomePage {
         this.cancelArmed = false;
         this.cancelFeePreview = '';
         await LiveViewService.stopLiveView(this.ctx());
-        await this.applyTrip(res, true, false);
+        await this.applyTrip(res, true);
         this.activeTrip = null;
         this.quietNote = 'Booking cancelled';
       }
@@ -716,7 +717,7 @@ struct SixtHomePage {
     try {
       const healed: TripState = await client.heal(this.activeTrip.session_id, trigger, detail);
       await HealAlertService.onTripHealed(healed, this.ctx());
-      await this.applyTrip(healed, true, true);
+      await this.applyTrip(healed, true);
     } catch (err) {
       this.quietNote = `Heal failed: ${(err as Error).message}`;
     } finally {
@@ -880,7 +881,7 @@ struct SixtHomePage {
     .alignItems(VerticalAlign.Center)
   }
 
-  // Headlights blink while "SEARCHING", glow steadily otherwise.
+  // "SEARCHING" blinks while searching, glows steadily otherwise.
   onBusyChange(): void {
     const ui: UIContext = this.getUIContext();
     if (this.busy && this.activeTrip === null) {
@@ -934,52 +935,40 @@ struct SixtHomePage {
     return `${formatMoney(p.amount, p.code)} total`;
   }
 
-  // ---- Start screen: SIXT fleet line-up; searching headlights ----
+  // ---- Start screen: SIXT fleet line-up; searching icons ----
 
-  // Path commands are in px: scale the 134x60 design coordinates by the screen density.
-  private lightPath(design: string, scale: number = 1): string {
-    const k: number = this.getUIContext().vp2px(1) * scale;
-    return design.replace(new RegExp('-?\\d+(\\.\\d+)?', 'g'), (n: string) => `${(Number.parseFloat(n) * k).toFixed(1)}`);
+  private spinAngle(i: number): number {
+    return i === 0 ? this.spinPin : (i === 1 ? this.spinCalendar : this.spinPhoto);
   }
 
-  // One angular LED headlight (generic shape, no brand marks); mirrored for the right side.
-  // Glow = wide, faint copies of the outline (blur/shadow would light up the whole box).
-  @Builder
-  headlight(mirror: boolean) {
-    Stack() {
-      ForEach([[14, 0.08], [9, 0.14], [5, 0.3]], (g: number[]) => {
-        Shape() {
-          Path()
-            .commands(this.lightPath('M6 40 L46 13 L122 7 L128 21 L102 47 L20 53 Z'))
-            .fillOpacity(0)
-            .stroke(Color.White)
-            .strokeOpacity(g[1])
-            .strokeWidth(g[0])
-            .strokeLineJoin(LineJoinStyle.Round)
-        }
-        .width(134)
-        .height(60)
-      }, (g: number[]) => `${g[0]}`)
-      Shape() {
-        Path()
-          .commands(this.lightPath('M6 40 L46 13 L122 7 L128 21 L102 47 L20 53 Z'))
-          .fillOpacity(0)
-          .stroke(Color.White)
-          .strokeWidth(2)
-          .strokeLineJoin(LineJoinStyle.Round)
-        Path()
-          .commands(this.lightPath('M36 28 L46 45 M56 22 L66 42 M94 15 L86 37'))
-          .stroke(Color.White)
-          .strokeWidth(3)
-          .strokeLineCap(LineCapStyle.Round)
-      }
-      .width(134)
-      .height(60)
+  // One icon turns once, then the next one (left to right, then again) while the searching view
+  // is shown; spinRun changes when it goes away, which ends the chain.
+  private spinNext(run: number, i: number): void {
+    if (run !== this.spinRun) {
+      return;
     }
-    .width(134)
-    .height(60)
-    .scale({ x: mirror ? -1 : 1, y: 1 })
-    .opacity(this.lightLevel)
+    this.getUIContext().animateTo({
+      duration: SEARCH_SPIN_MS,
+      curve: Curve.EaseInOut,
+      onFinish: () => this.spinNext(run, (i + 1) % 3)
+    }, () => {
+      if (i === 0) {
+        this.spinPin += 360;
+      } else if (i === 1) {
+        this.spinCalendar += 360;
+      } else {
+        this.spinPhoto += 360;
+      }
+    });
+  }
+
+  @Builder
+  searchIcon(i: number) {
+    SymbolGlyph(i === 0 ? $r('sys.symbol.local_fill')
+      : (i === 1 ? $r('sys.symbol.calendar_fill') : $r('sys.symbol.picture_fill')))
+      .fontSize(44)
+      .fontColor([COLOR_TEXT_PRIMARY])
+      .rotate({ z: 1, angle: this.spinAngle(i) })
   }
 
   // Start-screen showcase: three SIXT fleet photos from the SIXT CDN (loaded at runtime,
@@ -1010,15 +999,22 @@ struct SixtHomePage {
         .width('100%')
         .margin({ top: 8 })
 
-      // Cars (idle) or colour-cycling headlights (searching) directly on the page background.
+      // Cars (idle) or spinning location / calendar / photo icons (searching) on the page background.
       Stack() {
         if (this.busy) {
-          Column({ space: 22 }) {
-            Row({ space: 24 }) {
-              this.headlight(false)
-              this.headlight(true)
+          Column({ space: 28 }) {
+            Row({ space: 40 }) {
+              this.searchIcon(0)
+              this.searchIcon(1)
+              this.searchIcon(2)
             }
-            .scale({ x: 0.85, y: 0.85 })
+            .onAppear(() => {
+              this.spinRun += 1;
+              this.spinNext(this.spinRun, 0);
+            })
+            .onDisAppear(() => {
+              this.spinRun += 1;
+            })
             Text('SEARCHING')
               .fontSize(28)
               .fontWeight(FontWeight.Bolder)
@@ -1787,18 +1783,6 @@ struct SixtHomePage {
                 .onChange((isOn: boolean) => {
                   this.fastMock = isOn;
                   BackendConfig.setFastMock(this.ctx(), isOn);
-                })
-            }
-            .width('100%')
-            .justifyContent(FlexAlign.Center)
-            Row({ space: 12 }) {
-              Text('Voice replies (TTS)')
-                .fontSize(13)
-                .fontColor(COLOR_TEXT_PRIMARY)
-              Toggle({ type: ToggleType.Switch, isOn: this.autoTts })
-                .selectedColor(COLOR_ORANGE)
-                .onChange((isOn: boolean) => {
-                  this.autoTts = isOn;
                 })
             }
             .width('100%')

@@ -1,12 +1,11 @@
 import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { speechRecognizer, textToSpeech } from '@kit.CoreSpeechKit';
+import { speechRecognizer } from '@kit.CoreSpeechKit';
 import { p2Error, p2Info, p2Warn } from './P2Log';
 import { PermissionService } from './PermissionService';
 
 const TAG: string = 'VoiceCoPilot';
 const CAP_SPEECH_RECOGNIZER: string = 'SystemCapability.AI.SpeechRecognizer';
-const CAP_TEXT_TO_SPEECH: string = 'SystemCapability.AI.TextToSpeech';
 const ASR_SAMPLE_RATE: number = 16000;
 const ASR_SOUND_CHANNEL: number = 1;
 const ASR_SAMPLE_BIT: number = 16;
@@ -19,16 +18,12 @@ export type SpeechErrorCallback = (message: string) => void;
 
 // Native HarmonyOS NEXT Voice Co-Pilot service powered by @kit.CoreSpeechKit:
 // - Real on-device / system ASR via speechRecognizer (with ohos.permission.MICROPHONE).
-// - Real system TTS via textToSpeech for speaking TripState.spoken_reply aloud.
 // Gracefully degrades on emulators that lack CoreSpeechKit voice models without crashing.
 export class VoiceCoPilotService {
   private static asrEngine: speechRecognizer.SpeechRecognitionEngine | null = null;
-  private static ttsEngine: textToSpeech.TextToSpeechEngine | null = null;
-  private static ttsReady: boolean = false;
   private static listening: boolean = false;
   private static activeSessionId: string = '';
   private static asrSessionSeq: number = 0;
-  private static speakSeq: number = 0;
   private static latestTranscript: string = '';
   private static finalDelivered: boolean = false;
   private static onPartialCb: SpeechTextCallback | null = null;
@@ -43,68 +38,8 @@ export class VoiceCoPilotService {
     }
   }
 
-  static isTtsSupported(): boolean {
-    try {
-      return canIUse(CAP_TEXT_TO_SPEECH);
-    } catch (_err) {
-      return false;
-    }
-  }
-
   static isListening(): boolean {
     return VoiceCoPilotService.listening;
-  }
-
-  static async speak(text: string): Promise<boolean> {
-    const cleanText: string = text.trim();
-    if (cleanText.length === 0) {
-      return false;
-    }
-
-    if (!VoiceCoPilotService.isTtsSupported()) {
-      p2Warn(TAG, 'CoreSpeechKit TTS SystemCapability unavailable on this device');
-      return false;
-    }
-
-    try {
-      const ready: boolean = await VoiceCoPilotService.ensureTtsEngine();
-      if (!ready || VoiceCoPilotService.ttsEngine === null) {
-        p2Warn(TAG, 'CoreSpeechKit TTS engine unavailable (expected on emulator without voice packs)');
-        return false;
-      }
-
-      try {
-        if (VoiceCoPilotService.ttsEngine.isBusy()) {
-          VoiceCoPilotService.ttsEngine.stop();
-        }
-      } catch (_stopErr) {
-        // Proceed with speaking even if stop/isBusy reports idle state.
-      }
-
-      VoiceCoPilotService.speakSeq += 1;
-      const speakParams: textToSpeech.SpeakParams = {
-        requestId: `copilot-${Date.now()}-${VoiceCoPilotService.speakSeq}`
-      };
-      VoiceCoPilotService.ttsEngine.speak(cleanText, speakParams);
-      p2Info(TAG, `REAL CoreSpeechKit TTS speaking (${cleanText.length} chars)`);
-      return true;
-    } catch (err) {
-      const bizErr: BusinessError = err as BusinessError;
-      p2Warn(TAG, `CoreSpeechKit TTS speak failed: code=${bizErr.code} msg=${bizErr.message}`);
-      return false;
-    }
-  }
-
-  static stopSpeaking(): void {
-    if (VoiceCoPilotService.ttsEngine === null) {
-      return;
-    }
-    try {
-      VoiceCoPilotService.ttsEngine.stop();
-    } catch (err) {
-      const bizErr: BusinessError = err as BusinessError;
-      p2Warn(TAG, `TTS stop warning: code=${bizErr.code} msg=${bizErr.message}`);
-    }
   }
 
   static async startListening(
@@ -113,9 +48,6 @@ export class VoiceCoPilotService {
     onFinal: SpeechTextCallback,
     onError: SpeechErrorCallback
   ): Promise<boolean> {
-    // Pause any active TTS playback so the microphone does not capture our own prompt.
-    VoiceCoPilotService.stopSpeaking();
-
     if (!VoiceCoPilotService.isAsrSupported()) {
       const msg: string = 'Voice recognition is not supported on this device';
       p2Warn(TAG, msg);
@@ -284,18 +216,6 @@ export class VoiceCoPilotService {
       VoiceCoPilotService.asrEngine = null;
     }
 
-    if (VoiceCoPilotService.ttsEngine !== null) {
-      try {
-        VoiceCoPilotService.ttsEngine.stop();
-        VoiceCoPilotService.ttsEngine.shutdown();
-      } catch (err) {
-        const bizErr: BusinessError = err as BusinessError;
-        p2Warn(TAG, `TTS shutdown warning: code=${bizErr.code} msg=${bizErr.message}`);
-      }
-      VoiceCoPilotService.ttsEngine = null;
-    }
-
-    VoiceCoPilotService.ttsReady = false;
     VoiceCoPilotService.listening = false;
     VoiceCoPilotService.activeSessionId = '';
     VoiceCoPilotService.latestTranscript = '';
@@ -367,53 +287,6 @@ export class VoiceCoPilotService {
       const bizErr: BusinessError = err as BusinessError;
       p2Warn(TAG, `speechRecognizer.createEngine(${language}) failed: code=${bizErr.code} msg=${bizErr.message}`);
       return null;
-    }
-  }
-
-  private static async ensureTtsEngine(): Promise<boolean> {
-    if (VoiceCoPilotService.ttsReady && VoiceCoPilotService.ttsEngine !== null) {
-      return true;
-    }
-
-    // Prefer English (en-US) first; fall back to zh-CN if en-US voice pack is unavailable.
-    const createdEn: boolean = await VoiceCoPilotService.tryCreateTtsEngine('en-US', 0);
-    if (createdEn) {
-      return true;
-    }
-    return VoiceCoPilotService.tryCreateTtsEngine('zh-CN', 0);
-  }
-
-  private static async tryCreateTtsEngine(language: string, person: number): Promise<boolean> {
-    try {
-      const params: textToSpeech.CreateEngineParams = {
-        language: language,
-        person: person,
-        online: 1
-      };
-      const engine: textToSpeech.TextToSpeechEngine = await textToSpeech.createEngine(params);
-      const listener: textToSpeech.SpeakListener = {
-        onStart(requestId: string, _response: textToSpeech.StartResponse): void {
-          p2Info(TAG, `TTS onStart id=${requestId}`);
-        },
-        onComplete(requestId: string, _response: textToSpeech.CompleteResponse): void {
-          p2Info(TAG, `TTS onComplete id=${requestId}`);
-        },
-        onStop(requestId: string, _response: textToSpeech.StopResponse): void {
-          p2Info(TAG, `TTS onStop id=${requestId}`);
-        },
-        onError(requestId: string, errorCode: number, errorMessage: string): void {
-          p2Warn(TAG, `TTS onError id=${requestId} code=${errorCode} msg=${errorMessage}`);
-        }
-      };
-      engine.setListener(listener);
-      VoiceCoPilotService.ttsEngine = engine;
-      VoiceCoPilotService.ttsReady = true;
-      p2Info(TAG, `CoreSpeechKit TTS engine initialized (${language})`);
-      return true;
-    } catch (err) {
-      const bizErr: BusinessError = err as BusinessError;
-      p2Warn(TAG, `textToSpeech.createEngine(${language}) failed: code=${bizErr.code} msg=${bizErr.message}`);
-      return false;
     }
   }
 }

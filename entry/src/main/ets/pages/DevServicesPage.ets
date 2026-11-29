@@ -143,7 +143,6 @@ struct DevServicesPage {
               HealAlertService.dispatchHealAlert(
                 `SIXT Self-Healed · ${req.trigger}`,
                 req.detail,
-                `Heads up. ${req.detail}. Your BMW X3 M50 pickup has been shifted to 21:00 and your calendar is updated.`,
                 healedCal,
                 this.ctx()
               ).then((alertReport: HealAlertReport) => {
@@ -175,7 +174,6 @@ struct DevServicesPage {
           const alertReport: HealAlertReport = await HealAlertService.dispatchHealAlert(
             'LH123 Delayed +2h · Auto-Rebooked',
             'Pickup shifted to 21:00 · BMW X3 M50 + Ski Rack preserved',
-            'Your Lufthansa flight L H 1 2 3 is delayed two hours. I shifted your BMW X3 M50 pickup to nine P M and updated your HarmonyOS calendar.',
             healedCal,
             this.ctx()
           );
@@ -186,7 +184,6 @@ struct DevServicesPage {
           const alertReport: HealAlertReport = await HealAlertService.dispatchHealAlert(
             'Snowfall Alert · St. Anton (-7.5°C)',
             'Winter tires + AWD verified on your SIXT booking',
-            'Snowfall just hit St. Anton at minus seven degrees. I verified all wheel drive and winter tires on your BMW X3 M50.',
             null,
             this.ctx()
           );

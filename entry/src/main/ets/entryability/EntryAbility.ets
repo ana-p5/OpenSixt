@@ -3,7 +3,6 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { rpc } from '@kit.IPCKit';
 import { ContinuationService } from '../services/ContinuationService';
-import { HealAlertService } from '../services/HealAlertService';
 import { PermissionService } from '../services/PermissionService';
 import { ShareService } from '../services/ShareService';
 import { TripWatchService } from '../services/TripWatchService';
@@ -84,7 +83,6 @@ export default class EntryAbility extends UIAbility {
     }
     ShareService.unregisterKnockShare();
     TripWatchService.stopForegroundTimer();
-    HealAlertService.shutdown();
     VoiceCoPilotService.shutdown();
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
   }
