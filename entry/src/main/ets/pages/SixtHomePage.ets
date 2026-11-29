@@ -62,7 +62,7 @@ import { ProfileLoadResult, TripProfile, TripProfileService } from '../services/
 import { TripWatchConfig, TripWatchService, WatchCheckReport } from '../services/TripWatchService';
 import { VoiceCoPilotService } from '../services/VoiceCoPilotService';
 import { LiveViewService } from '../widgets/LiveViewService';
-import { TripSessionStore } from '../widgets/WidgetController';
+import { SEARCH_ERROR, SEARCH_FOUND, SEARCH_RUNNING, TripSessionStore, WidgetController } from '../widgets/WidgetController';
 import { KEY_WIDGET_SEQ, KEY_WIDGET_SESSION } from '../widgets/WidgetLaunch';
 import { WidgetUpdater } from '../widgets/WidgetUpdater';
 
@@ -173,6 +173,11 @@ struct SixtHomePage {
   @State menuNote: string = '';
 
   private lastHandledLaunchSeq: number = -1;
+  // The app's own "Get my car" is running (the shared state then follows this screen).
+  private planning: boolean = false;
+  // This screen is mirroring a search the One Tap widget started (polls the shared state).
+  private followingSharedSearch: boolean = false;
+  private sharedPollTimer: number = -1;
 
   aboutToAppear(): void {
     const config: BackendConfig = BackendConfig.load(this.ctx());
@@ -188,7 +193,13 @@ struct SixtHomePage {
     }
   }
 
+  // Back in the foreground (e.g. from the home screen): show what the widget did meanwhile.
+  onPageShow(): void {
+    this.syncFromShared();
+  }
+
   aboutToDisappear(): void {
+    this.stopSharedPoll();
     VoiceCoPilotService.stopListening();
     VoiceCoPilotService.stopSpeaking();
     ShareService.unregisterKnockShare();
@@ -197,6 +208,76 @@ struct SixtHomePage {
 
   private ctx(): common.UIAbilityContext {
     return this.getUIContext().getHostContext() as common.UIAbilityContext;
+  }
+
+  // ---- One shared trip with the One Tap widget (WidgetController stores it) ----
+
+  // Mirror the shared state: searching / found or booked trip (same photo, price, key) / error /
+  // "Get my car". Skipped while this screen runs its own search or another action.
+  private syncFromShared(): void {
+    if (this.planning || (this.busy && !this.followingSharedSearch)) {
+      return;
+    }
+    const ctx: common.UIAbilityContext = this.ctx();
+    const state: string = WidgetController.searchState(ctx);
+    if (state === SEARCH_RUNNING) {
+      this.followingSharedSearch = true;
+      this.activeTrip = null;
+      this.busy = true;
+      this.busyLabel = 'Finding your car…';
+      this.startSharedPoll();
+      return;
+    }
+    this.stopSharedPoll();
+    if (this.followingSharedSearch) {
+      this.followingSharedSearch = false;
+      this.busy = false;
+      this.busyLabel = '';
+    }
+    if (state === SEARCH_FOUND) {
+      const trip: TripState | null = WidgetController.lastTrip(ctx);
+      if (trip !== null) {
+        const current: TripState | null = this.activeTrip;
+        if (current === null || current.session_id !== trip.session_id || current.status !== trip.status) {
+          this.applyTrip(trip, false, false);
+        }
+        this.keyLocked = WidgetController.isKeyLocked(ctx);
+        return;
+      }
+    }
+    if (this.activeTrip !== null) {
+      this.activeTrip = null;
+      this.cancelArmed = false;
+    }
+    if (state === SEARCH_ERROR) {
+      this.quietNote = WidgetController.searchError(ctx);
+    }
+  }
+
+  private startSharedPoll(): void {
+    if (this.sharedPollTimer !== -1) {
+      return;
+    }
+    this.sharedPollTimer = setInterval(() => {
+      this.syncFromShared();
+    }, 1000);
+  }
+
+  private stopSharedPoll(): void {
+    if (this.sharedPollTimer !== -1) {
+      clearInterval(this.sharedPollTimer);
+      this.sharedPollTimer = -1;
+    }
+  }
+
+  // "Start over" / new test profile: clear the trip here and on the widget.
+  private clearSharedTrip(): void {
+    this.activeTrip = null;
+    this.cancelArmed = false;
+    this.keyLocked = true;
+    WidgetController.clearTrip(this.ctx()).catch((err: Error) => {
+      p2Warn(TAG, `clearTrip warning: ${err.message}`);
+    });
   }
 
   private api(): TripApi | null {
@@ -233,7 +314,7 @@ struct SixtHomePage {
     this.quietNote = '';
     try {
       const trip: TripState = await client.getTrip(sessionId);
-      await this.applyTrip(trip, false, false);
+      await this.applyTrip(trip, true, false);
     } catch (err) {
       p2Warn(TAG, `hydrateFromSession failed: ${(err as Error).message}`);
     } finally {
@@ -252,9 +333,6 @@ struct SixtHomePage {
     this.cancelArmed = false;
     this.cancelFeePreview = '';
     this.quietNote = '';
-    if (trip.digital_key !== null) {
-      this.keyLocked = trip.digital_key.locked;
-    }
 
     if (trip.status === 'cancelled') {
       ContinuationService.clearActiveTrip();
@@ -275,6 +353,8 @@ struct SixtHomePage {
         p2Warn(TAG, `WidgetUpdater push warning: ${(err as Error).message}`);
       }
     }
+    // Simulated key shared with the widget (a new trip starts locked).
+    this.keyLocked = WidgetController.isKeyLocked(this.ctx());
 
     if (speakReply && this.autoTts && trip.spoken_reply.length > 0) {
       VoiceCoPilotService.speak(trip.spoken_reply);
@@ -315,24 +395,37 @@ struct SixtHomePage {
     if (this.busy) {
       return;
     }
+    const ctx: common.UIAbilityContext = this.ctx();
+    // The widget shows "Searching" too. false = the widget's own search is already running here.
+    if (!await WidgetController.beginSearch(ctx, '')) {
+      this.syncFromShared();
+      return;
+    }
+    this.planning = true;
     this.busy = true;
     this.busyLabel = 'Finding your car…';
     this.quietNote = '';
+    let failure: string = '';
     try {
-      const res: TripPlanResult = await TripPlanner.plan(this.ctx(), (_step: number) => {
+      const res: TripPlanResult = await TripPlanner.plan(ctx, (_step: number) => {
         // Silent pipeline per UI_SPEC.md (no multi-step checklist on screen).
       });
       if (res.trip !== null) {
-        // TripPlanner already pushed to widgets & Live View.
+        // TripPlanner already pushed the trip to the widgets (shared state = found).
         await this.applyTrip(res.trip as TripState, false, true);
-      } else if (res.error.length > 0) {
-        this.quietNote = res.error;
+      } else {
+        failure = res.error.length > 0 ? res.error : 'No car found';
       }
     } catch (err) {
-      this.quietNote = (err as Error).message;
+      failure = (err as Error).message;
     } finally {
+      this.planning = false;
       this.busy = false;
       this.busyLabel = '';
+    }
+    if (failure.length > 0) {
+      this.quietNote = failure;
+      await WidgetController.failSearch(ctx, failure);
     }
   }
 
@@ -469,6 +562,9 @@ struct SixtHomePage {
   private toggleKeyLock(): void {
     this.keyLocked = !this.keyLocked;
     this.quietNote = this.keyLocked ? 'Locked · Simulated key' : 'Unlocked · Simulated key';
+    WidgetController.setKeyLocked(this.ctx(), this.keyLocked).catch((err: Error) => {
+      p2Warn(TAG, `setKeyLocked warning: ${err.message}`);
+    });
   }
 
   private async shareCoDriverKey(): Promise<void> {
@@ -566,7 +662,7 @@ struct SixtHomePage {
       if (res.photos < res.photosWanted) {
         missing.push(`${res.photos}/${res.photosWanted} photos`);
       }
-      this.activeTrip = null;
+      this.clearSharedTrip();
       this.menuNote = '';
       this.quietNote = `Test profile: ${profile.name}${missing.length > 0 ? ` (${missing.join(', ')})` : ''}`;
       this.showMenu = false;
@@ -1276,7 +1372,7 @@ struct SixtHomePage {
                 })
               }
               this.menuButton('Start over (clear screen)', false, () => {
-                this.activeTrip = null;
+                this.clearSharedTrip();
                 this.quietNote = '';
                 this.showMenu = false;
               })
