@@ -114,7 +114,7 @@ export class TripPlanner {
     p2Info(TAG, `needs-only request: ${request.ocr_texts.length} lines, ` +
       `calWindow=${calendarEvents.length}, memories=${request.agent_memories.length}, fast_mock=${request.fast_mock}`);
 
-    if (config.useMock || config.baseUrl.length === 0) {
+    if (config.baseUrl.length === 0) {
       result.error = 'Backend URL not set. Add it under Settings.';
       onProgress(STEP_DONE);
       return result;

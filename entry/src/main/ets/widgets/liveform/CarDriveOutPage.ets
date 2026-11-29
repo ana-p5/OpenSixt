@@ -58,8 +58,11 @@ struct CarDriveOutPage {
 
   private openApp(): void {
     try {
-      const resolvedBundle: string = this.liveFormContext?.applicationInfo?.name ?? 'com.example.opensixt';
-      const bundleName: string = resolvedBundle.length > 0 ? resolvedBundle : 'com.example.opensixt';
+      const bundleName: string = this.liveFormContext?.applicationInfo?.name ?? '';
+      if (bundleName.length === 0) {
+        hilog.error(DOMAIN, TAG, 'startAbilityByLiveForm aborted: missing bundleName');
+        return;
+      }
       this.liveFormContext?.startAbilityByLiveForm({
         bundleName: bundleName,
         abilityName: 'EntryAbility',

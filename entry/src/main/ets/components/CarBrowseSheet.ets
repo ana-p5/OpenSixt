@@ -20,11 +20,11 @@ import {
 @Component
 export struct CarBrowseSheet {
   @Prop backendUrl: string = '';
-  @Prop fastMock: boolean = true;
+  @Prop fastMock: boolean = false;
 
   onClose: () => void = (): void => {};
 
-  @State pickupLocation: string = 'Munich Airport';
+  @State pickupLocation: string = '';
   @State filterAutomatic: boolean = true;
   @State filterEvOnly: boolean = false;
   @State filterSuv: boolean = false;
@@ -41,13 +41,15 @@ export struct CarBrowseSheet {
   @State failedImageIds: string[] = [];
 
   aboutToAppear(): void {
-    this.runSearch(1, false);
+    if (this.pickupLocation.trim().length > 0) {
+      this.runSearch(1, false);
+    }
   }
 
   private buildRequest(page: number, append: boolean): CarSearchRequest {
     const groups: string[] = this.filterSuv ? ['SUV', 'MIDSIZE_SUV', 'LUXURY_SUV'] : [];
     return {
-      pickup_location: this.pickupLocation.trim().length > 0 ? this.pickupLocation.trim() : 'Munich Airport',
+      pickup_location: this.pickupLocation.trim(),
       return_location: '',
       pickup_date: '',
       return_date: '',
@@ -62,8 +64,8 @@ export struct CarBrowseSheet {
       car_group_types: groups,
       max_price: 0,
       sort: 'price_asc',
-      driver_age: 29,
-      language: 'en',
+      driver_age: 0,
+      language: '',
       page: page,
       offer_matrix_id: append ? this.offerMatrixId : '',
       fast_mock: this.fastMock
@@ -76,6 +78,10 @@ export struct CarBrowseSheet {
     }
     if (this.backendUrl.trim().length === 0) {
       this.errorMessage = 'Set a backend URL in Settings to browse the SIXT fleet.';
+      return;
+    }
+    if (this.pickupLocation.trim().length === 0) {
+      this.errorMessage = 'Enter a pickup station to search.';
       return;
     }
     this.loading = true;
@@ -220,7 +226,7 @@ export struct CarBrowseSheet {
 
       // Location + Search trigger
       Row({ space: 8 }) {
-        TextInput({ text: this.pickupLocation, placeholder: 'Pickup station (e.g. Munich Airport)' })
+        TextInput({ text: this.pickupLocation, placeholder: 'Pickup station or airport' })
           .layoutWeight(1)
           .height(38)
           .fontSize(13)
@@ -279,7 +285,9 @@ export struct CarBrowseSheet {
           .fontColor(COLOR_MUTED)
           .width('100%')
       } else if (this.offers.length === 0) {
-        Text('No matching cars found for those filters.')
+        Text(this.pickupLocation.trim().length === 0
+          ? 'Enter a pickup station and tap Search.'
+          : 'No matching cars found for those filters.')
           .fontSize(12)
           .fontColor(COLOR_MUTED)
           .width('100%')

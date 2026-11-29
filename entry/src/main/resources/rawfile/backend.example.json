@@ -1,5 +1,4 @@
 {
   "base_url": "https://<tunnel-host>",
-  "demo_session_id": "",
-  "use_mock": true
+  "fast_mock": false
 }

@@ -105,12 +105,10 @@ export class ContinuationService {
     const widgetSeq: number = AppStorage.get<number>(KEY_WIDGET_SEQ) ?? 0;
     AppStorage.setOrCreate<number>(KEY_WIDGET_SEQ, widgetSeq + 1);
 
-    if (sessionId !== 'mock-session') {
-      try {
-        TripSessionStore.setSessionId(ctx, sessionId);
-      } catch (_err) {
-        p2Warn(TAG, `TripSessionStore.setSessionId warning for session=${sessionId}`);
-      }
+    try {
+      TripSessionStore.setSessionId(ctx, sessionId);
+    } catch (_err) {
+      p2Warn(TAG, `TripSessionStore.setSessionId warning for session=${sessionId}`);
     }
 
     p2Info(TAG, `Hydrated incoming continuation: session=${sessionId} screen=${activeScreen} ` +

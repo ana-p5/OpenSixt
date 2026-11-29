@@ -40,7 +40,7 @@ export class WidgetLaunch {
   // which works now because the app is in the foreground.
   private static async startLiveView(ctx: common.Context, sessionId: string): Promise<void> {
     try {
-      if (sessionId.length > 0 && sessionId !== 'mock-session') {
+      if (sessionId.length > 0) {
         TripSessionStore.setSessionId(ctx, sessionId);
       }
       await WidgetController.refreshAll(ctx);

@@ -348,15 +348,8 @@ export class TripWatchService {
     }
     try {
       const backendCfg: BackendConfig = BackendConfig.load(resolvedCtx);
-      if (backendCfg.useMock || backendCfg.baseUrl.length === 0) {
-        p2Warn(TAG, 'executeAutoHeal: backend useMock=true; firing local native alert without HTTP call');
-        await HealAlertService.dispatchHealAlert(
-          `SIXT Trip Alert · ${req.trigger}`,
-          req.detail,
-          `Heads up. ${req.detail}.`,
-          null,
-          resolvedCtx
-        );
+      if (backendCfg.baseUrl.length === 0) {
+        p2Error(TAG, 'executeAutoHeal aborted: backend URL not configured');
         return null;
       }
       const api: TripApi = new TripApi(backendCfg.baseUrl);

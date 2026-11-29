@@ -130,10 +130,6 @@ export const COLOR_BG_TOP: string = '#191C24';
 export const COLOR_BG_MID: string = '#0E1015';
 export const COLOR_BG_BOTTOM: string = '#08090C';
 // Soft SIXT-orange glow behind the car stage.
-// Start-screen hero car (SIXT CDN fleet photo, loaded at runtime): app line-up centre and the
-// One Tap widget's "Get my car" state.
-export const SHOWCASE_PHOTO: string =
-  'https://www.sixt.com/fileadmin2/files/global/user_upload/fleet/png/1050x600/bmw-m440i-grancoupe-4d-grey-2023.png';
 export const COLOR_STAGE_GLOW: string = '#33FF5F00';
 
 // Type scale (fp), aligned to the HarmonyOS headline / body / caption steps.

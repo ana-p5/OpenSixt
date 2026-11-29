@@ -30,7 +30,6 @@ import {
   COLOR_TEXT_SECONDARY,
   CONTROL_HEIGHT,
   CTA_HEIGHT,
-  RADIUS_SHEET,
   SPACE_GUTTER,
   TOP_BAR_HEIGHT,
   TYPE_BODY,
@@ -68,17 +67,6 @@ import { WidgetUpdater } from '../widgets/WidgetUpdater';
 const TAG: string = 'SixtHome';
 const MAX_PHOTOS: number = 5;
 
-function isConfirmVoiceCommand(transcript: string): boolean {
-  const low: string = transcript.trim().toLowerCase();
-  return low === 'lock it in' ||
-    low === 'book it' ||
-    low === 'book now' ||
-    low === 'confirm' ||
-    low === 'confirm booking' ||
-    low.includes('lock it in') ||
-    low.includes('book this car');
-}
-
 function emptyCopilotRequest(sessionId: string): CopilotRequest {
   return {
     session_id: sessionId,
@@ -90,16 +78,6 @@ function emptyCopilotRequest(sessionId: string): CopilotRequest {
     mileage_plan_number: ''
   };
 }
-
-// Start-screen line-up: official SIXT fleet photos served by the SIXT CDN (same source the
-// backend uses for offers). Loaded at runtime; the bundled car illustration is the fallback.
-// Front three-quarter views (not side views), so the line-up faces the viewer.
-const SHOWCASE_CENTER: string =
-  'https://www.sixt.com/fileadmin2/files/global/user_upload/fleet/png/1050x600/bmw-m440i-grancoupe-4d-grey-2023.png';
-const SHOWCASE_LEFT: string =
-  'https://www.sixt.com/fileadmin2/files/global/user_upload/fleet/png/1050x600/hyundai-kona-suv-black-2024.png';
-const SHOWCASE_RIGHT: string =
-  'https://www.sixt.com/fileadmin2/files/global/user_upload/fleet/png/1050x600/audi-q7-suv-4d-white-2023-JV.png';
 
 // Shared styles (ArkUI @Extend = reusable modifiers; arguments re-evaluate on state changes).
 @Extend(Button)
@@ -150,12 +128,8 @@ struct SixtHomePage {
   @State carImageFailed: boolean = false;
   @State lastCarImageUrl: string = '';
 
-  // Voice ASR / TTS state
-  @State listening: boolean = false;
-  @State partialTranscript: string = '';
+  // Voice TTS state
   @State autoTts: boolean = true;
-  @State showVoiceFallbackSheet: boolean = false;
-  @State voiceFallbackDraft: string = '';
 
   // Booked state (simulated key + 2-step cancel)
   @State keyLocked: boolean = true;
@@ -171,7 +145,7 @@ struct SixtHomePage {
   @State optionsNote: string = '';
   @State photosRead: number = 0;
   @State backendUrl: string = '';
-  @State fastMock: boolean = true;
+  @State fastMock: boolean = false;
   @State menuNote: string = '';
 
   private lastHandledLaunchSeq: number = -1;
@@ -188,7 +162,7 @@ struct SixtHomePage {
     this.photosRead = MediaVisionService.picked().length;
 
     const launchSession: string = AppStorage.get<string>(KEY_WIDGET_SESSION) ?? '';
-    if (launchSession.length > 0 && launchSession !== 'mock-session') {
+    if (launchSession.length > 0) {
       this.lastHandledLaunchSeq = this.widgetLaunchSeq;
       this.hydrateFromSession(launchSession);
     }
@@ -285,7 +259,7 @@ struct SixtHomePage {
     const config: BackendConfig = BackendConfig.load(this.ctx());
     this.backendUrl = config.baseUrl;
     this.fastMock = config.fastMock;
-    if (config.useMock || config.baseUrl.length === 0) {
+    if (config.baseUrl.length === 0) {
       return null;
     }
     return new TripApi(config.baseUrl);
@@ -298,9 +272,9 @@ struct SixtHomePage {
     this.lastHandledLaunchSeq = this.widgetLaunchSeq;
     let sessionId: string = AppStorage.get<string>(KEY_WIDGET_SESSION) ?? '';
     if (sessionId.length === 0) {
-      sessionId = TripSessionStore.getSessionId(this.ctx(), BackendConfig.load(this.ctx()));
+      sessionId = TripSessionStore.getSessionId(this.ctx());
     }
-    if (sessionId.length > 0 && sessionId !== 'mock-session') {
+    if (sessionId.length > 0) {
       this.hydrateFromSession(sessionId);
     }
   }
@@ -552,54 +526,6 @@ struct SixtHomePage {
     }
   }
 
-  private async handleVoiceInput(transcript: string): Promise<void> {
-    const clean: string = transcript.trim();
-    if (clean.length === 0 || this.activeTrip === null) {
-      return;
-    }
-    if (isConfirmVoiceCommand(clean) && this.activeTrip.status === 'staged') {
-      await this.bookNow();
-      return;
-    }
-    const req: CopilotRequest = emptyCopilotRequest(this.activeTrip.session_id);
-    req.message = clean;
-    await this.runCopilotRequest(req);
-  }
-
-  private async toggleVoiceMic(): Promise<void> {
-    if (this.busy || this.activeTrip === null) {
-      return;
-    }
-    if (this.listening) {
-      VoiceCoPilotService.stopListening();
-      this.listening = false;
-      return;
-    }
-    this.partialTranscript = '';
-    this.quietNote = '';
-    const started: boolean = await VoiceCoPilotService.startListening(
-      this.ctx(),
-      (partial: string) => {
-        this.partialTranscript = partial;
-      },
-      (finalText: string) => {
-        this.listening = false;
-        this.partialTranscript = '';
-        this.handleVoiceInput(finalText);
-      },
-      (_errMsg: string) => {
-        this.listening = false;
-        this.partialTranscript = '';
-        // Graceful fallback on emulator / denied mic: compact 1-line prompt modal.
-        this.voiceFallbackDraft = '';
-        this.showVoiceFallbackSheet = true;
-      }
-    );
-    if (started) {
-      this.listening = true;
-    }
-  }
-
   private toggleKeyLock(): void {
     this.keyLocked = !this.keyLocked;
     this.quietNote = this.keyLocked ? 'Locked · Simulated key' : 'Unlocked · Simulated key';
@@ -633,7 +559,7 @@ struct SixtHomePage {
       const res: TripState = await client.cancel(sessionId, confirmNow);
       if (!confirmNow) {
         this.cancelArmed = true;
-        this.cancelFeePreview = res.cancel_fee.length > 0 ? res.cancel_fee : '0.00 EUR';
+        this.cancelFeePreview = res.cancel_fee;
       } else {
         this.cancelArmed = false;
         this.cancelFeePreview = '';
@@ -705,10 +631,6 @@ struct SixtHomePage {
       .width('100%')
       .height('100%')
       .padding({ top: 8 })
-
-      if (this.showVoiceFallbackSheet) {
-        this.voiceFallbackOverlay()
-      }
 
       if (this.showOptions && this.activeTrip !== null && this.activeTrip.status !== 'cancelled') {
         this.tripOptionsOverlay()
@@ -796,16 +718,6 @@ struct SixtHomePage {
     return p.amount / rentalDays(this.activeTrip.pickup_at, this.activeTrip.return_at);
   }
 
-  private perDayWhole(): string {
-    return `${Math.floor(this.perDay())}`;
-  }
-
-  private perDayCents(): string {
-    const p: PriceValue | null = this.price();
-    const cents: string = this.perDay().toFixed(2).split('.')[1];
-    return `.${cents} ${p !== null ? formatMoney(0, p.code).split(' ')[1] ?? '€' : '€'}`;
-  }
-
   private perDayLabel(): string {
     const p: PriceValue | null = this.price();
     return p !== null ? `${formatMoney(this.perDay(), p.code)} / day` : '';
@@ -867,21 +779,6 @@ struct SixtHomePage {
     .opacity(this.lightLevel)
   }
 
-  // Start-screen showcase: three SIXT fleet photos from the SIXT CDN (loaded at runtime,
-  // not bundled), arranged like a studio line-up.
-  // mirror: flip horizontally so the right-hand car also faces in towards the viewer.
-  @Builder
-  showcaseCar(url: string, width: number, x: number, y: number, z: number, mirror: boolean) {
-    Image(url)
-      .alt($r('app.media.sixt_car'))
-      .width(width)
-      .aspectRatio(1.75)
-      .objectFit(ImageFit.Contain)
-      .scale({ x: mirror ? -1 : 1, y: 1 })
-      .offset({ x: x, y: y })
-      .zIndex(z)
-  }
-
   @Builder
   idleStage() {
     Column({ space: 18 }) {
@@ -895,7 +792,7 @@ struct SixtHomePage {
         .width('100%')
         .margin({ top: 8 })
 
-      // Cars (idle) or colour-cycling headlights (searching) directly on the page background.
+      // Car illustration (idle) or blinking headlights (searching) directly on the page background.
       Stack() {
         if (this.busy) {
           Column({ space: 22 }) {
@@ -914,13 +811,10 @@ struct SixtHomePage {
           }
           .alignItems(HorizontalAlign.Center)
         } else {
-          Stack() {
-            this.showcaseCar(SHOWCASE_LEFT, 250, -92, -34, 1, false)
-            this.showcaseCar(SHOWCASE_RIGHT, 250, 92, -34, 1, false)
-            this.showcaseCar(SHOWCASE_CENTER, 340, 0, 38, 2, false)
-          }
-          .width('100%')
-          .height('100%')
+          Image($r('app.media.sixt_car'))
+            .width('80%')
+            .aspectRatio(1.75)
+            .objectFit(ImageFit.Contain)
         }
       }
       .width('100%')
@@ -1194,7 +1088,11 @@ struct SixtHomePage {
         Text('·')
           .fontSize(TYPE_CAPTION + 1)
           .fontColor(COLOR_MUTED)
-        Text(this.cancelArmed ? `Confirm cancel (${formatPriceLabel(this.cancelFeePreview)})` : 'Cancel')
+        Text(this.cancelArmed
+          ? (this.cancelFeePreview.length > 0
+            ? `Confirm cancel (${formatPriceLabel(this.cancelFeePreview)})`
+            : 'Confirm cancel')
+          : 'Cancel')
           .fontSize(TYPE_CAPTION + 1)
           .fontColor(this.cancelArmed ? COLOR_DANGER : COLOR_MUTED)
           .onClick(() => {
@@ -1209,65 +1107,6 @@ struct SixtHomePage {
     .layoutWeight(1)
     .padding({ left: SPACE_GUTTER, right: SPACE_GUTTER, top: 8, bottom: 20 })
     .alignItems(HorizontalAlign.Center)
-  }
-
-  // ---- Compact Voice Fallback Prompt (only when ASR unavailable on emulator) ----
-
-  @Builder
-  voiceFallbackOverlay() {
-    Column() {
-      Blank()
-      Column({ space: 12 }) {
-        Row() {
-          Text('Ask SIXT')
-            .fontSize(16)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(COLOR_TEXT_PRIMARY)
-          Blank()
-          Text('Close')
-            .fontSize(13)
-            .fontColor(COLOR_MUTED)
-            .onClick(() => {
-              this.showVoiceFallbackSheet = false;
-            })
-        }
-        .width('100%')
-
-        Row({ space: 8 }) {
-          TextInput({ text: this.voiceFallbackDraft, placeholder: 'e.g. Upgrade car, add ski rack, lock it in' })
-            .layoutWeight(1)
-            .height(CONTROL_HEIGHT)
-            .fontSize(14)
-            .fontColor(COLOR_TEXT_PRIMARY)
-            .placeholderColor(COLOR_MUTED)
-            .backgroundColor(COLOR_ELEVATED)
-            .onChange((val: string) => {
-              this.voiceFallbackDraft = val;
-            })
-          Button('Send', { type: ButtonType.Capsule })
-            .height(CONTROL_HEIGHT)
-            .fontColor(COLOR_TEXT_PRIMARY)
-            .backgroundColor(COLOR_ORANGE)
-            .onClick(() => {
-              const msg: string = this.voiceFallbackDraft.trim();
-              this.showVoiceFallbackSheet = false;
-              this.voiceFallbackDraft = '';
-              if (msg.length > 0) {
-                this.handleVoiceInput(msg);
-              }
-            })
-        }
-        .width('100%')
-      }
-      .width('100%')
-      .padding(SPACE_GUTTER)
-      .backgroundColor(COLOR_CARD)
-      .borderRadius({ topLeft: RADIUS_SHEET, topRight: RADIUS_SHEET })
-      .border({ width: { top: 1 }, color: COLOR_HAIRLINE })
-    }
-    .width('100%')
-    .height('100%')
-    .backgroundColor('#AA000000')
   }
 
   // ---- Secondary Overflow Sheet (⋯) ----
@@ -1511,19 +1350,6 @@ struct SixtHomePage {
               BackendConfig.setBaseUrl(this.ctx(), this.backendUrl);
               this.menuNote = 'Backend URL saved';
             })
-            Row({ space: 12 }) {
-              Text('Fast mock (instant demo)')
-                .fontSize(13)
-                .fontColor(COLOR_TEXT_PRIMARY)
-              Toggle({ type: ToggleType.Switch, isOn: this.fastMock })
-                .selectedColor(COLOR_ORANGE)
-                .onChange((isOn: boolean) => {
-                  this.fastMock = isOn;
-                  BackendConfig.setFastMock(this.ctx(), isOn);
-                })
-            }
-            .width('100%')
-            .justifyContent(FlexAlign.Center)
             Row({ space: 12 }) {
               Text('Voice replies (TTS)')
                 .fontSize(13)
