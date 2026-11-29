@@ -233,9 +233,9 @@ export default function localUnitTest(): void {
       expect(req.trigger).assertEqual('weather_alert');
       expect(req.detail).assertEqual('Heavy snowfall');
 
-      const geoReq: HealRequest = PrivacyFirewall.buildGeofenceHeal('sess-1', 'ENTER_MUC_AIRPORT');
+      const geoReq: HealRequest = PrivacyFirewall.buildGeofenceHeal('sess-1', 'ARRIVED_STATION');
       expect(geoReq.trigger).assertEqual('geofence_arrival');
-      expect(geoReq.detail).assertEqual('ENTER_MUC_AIRPORT');
+      expect(geoReq.detail).assertEqual('ARRIVED_STATION');
     });
   });
 
@@ -313,13 +313,24 @@ export default function localUnitTest(): void {
       expect(cfg.sessionId).assertEqual('sess-alpine-001');
       expect(cfg.flightCode).assertEqual('LH123');
       expect(cfg.destinationName).assertEqual('St. Anton am Arlberg, Austria');
+      expect(Number.isNaN(cfg.destinationLat)).assertTrue();
+      expect(Number.isNaN(cfg.destinationLon)).assertTrue();
+      expect(Number.isFinite(cfg.destinationLat)).assertFalse();
+      expect(Number.isFinite(cfg.destinationLon)).assertFalse();
       expect(cfg.baselineIsWinter).assertTrue();
+
+      const emptyDestTrip: TripState = buildSampleTrip('live_sixt_stage', false);
+      emptyDestTrip.world.destination_name = '';
+      const emptyCfg: TripWatchConfig = TripWatchService.configFromTrip(emptyDestTrip);
+      expect(emptyCfg.destinationName).assertEqual('');
+      expect(Number.isNaN(emptyCfg.destinationLat)).assertTrue();
+      expect(Number.isNaN(emptyCfg.destinationLon)).assertTrue();
     });
   });
 
   describe('WidgetController.fromTrip', () => {
     it('maps a complete TripState into WidgetView with AI signals, route, and live banner', 0, () => {
-      const trip: TripState = buildSampleTrip('fast_mock', true);
+      const trip: TripState = buildSampleTrip('live_sixt_stage', true);
       const view: WidgetView = WidgetController.fromTrip(trip);
 
       expect(view.hasTrip).assertTrue();
@@ -327,7 +338,8 @@ export default function localUnitTest(): void {
       expect(view.badge).assertEqual('SELF-HEALED');
       expect(view.carTitle).assertEqual('BMW X3 xDrive');
       expect(view.totalPrice).assertEqual('724.29 EUR');
-      expect(view.swapOfferId).assertEqual('offer-porsche-cayenne');
+      expect(view.swapOfferId).assertEqual('');
+      expect(view.upgradeHint).assertEqual('');
       expect(view.bayHint).assertEqual('MUC T2 · Deck P20 · Bay 14');
       expect(view.addonsLabel).assertEqual('All Inclusive Protection · Ski rack');
       expect(view.routeLabel).assertEqual('216 km · 2h 42m · Austria');
@@ -335,7 +347,7 @@ export default function localUnitTest(): void {
       expect(view.aiSignals).assertEqual('9 signals · 0 PII · MUC Airport · 4 pax · Automatic · Ski gear');
       expect(view.liveBanner).assertEqual('LH123 Delayed +2h · Auto-Rebooked');
       expect(view.liveCapsule).assertEqual('SIXT · Rebooked 21:00');
-      expect(view.isMock).assertTrue();
+      expect(view.isMock).assertFalse();
     });
 
     it('handles null dream_upgrade and null digital_key safely without crashing', 0, () => {

@@ -570,7 +570,6 @@ export class WidgetController {
     view.returnAt = trip.return_at;
     view.dateRange = `${WidgetController.shortDate(trip.pickup_at)} → ${WidgetController.shortDate(trip.return_at)}`;
     view.primaryCta = card.primary_cta;
-    view.upgradeHint = card.upgrade_hint;
     // The app offers "More options on sixt.com" instead of a swap, so the widgets don't either.
     view.upgradeHint = '';
     view.swapOfferId = '';
