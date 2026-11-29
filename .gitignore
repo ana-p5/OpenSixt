@@ -23,3 +23,7 @@
 
 # Local backend config (tunnel URL changes per run; never commit)
 /entry/src/main/resources/rawfile/backend.json
+
+# Editor swap files
+*.swp
+*.swo

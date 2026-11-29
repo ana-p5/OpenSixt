@@ -143,3 +143,46 @@ export const TYPE_PRICE: number = 26;     // total price
 export const TYPE_BODY: number = 16;      // buttons, body
 export const TYPE_SUB: number = 14;       // secondary lines
 export const TYPE_CAPTION: number = 12;   // labels, notes
+
+// ---- Trip times and the digital-key countdown (shared by the app and the widgets) ----
+
+const TRIP_TIME_RE: RegExp = new RegExp('^(\\d{4})-(\\d{2})-(\\d{2})[ T](\\d{2}):(\\d{2})');
+const WEEKDAY_NAMES: string[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTH_NAMES: string[] = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function two(n: number): string {
+  return n < 10 ? `0${n}` : `${n}`;
+}
+
+// Trip time "YYYY-MM-DD HH:MM" (station time, read as the phone's local time) -> Date, or null.
+export function tripTime(value: string): Date | null {
+  const m: RegExpExecArray | null = TRIP_TIME_RE.exec(value ?? '');
+  if (m === null) {
+    return null;
+  }
+  return new Date(Number.parseInt(m[1]), Number.parseInt(m[2]) - 1, Number.parseInt(m[3]),
+    Number.parseInt(m[4]), Number.parseInt(m[5]));
+}
+
+// "2026-12-04 19:00" -> "Fri 4 Dec · 19:00" (unparseable values are returned as they are).
+export function prettyTripTime(value: string): string {
+  const d: Date | null = tripTime(value);
+  if (d === null) {
+    return value;
+  }
+  return `${WEEKDAY_NAMES[d.getDay()]} ${d.getDate()} ${MONTH_NAMES[d.getMonth()]} · ` +
+    `${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+// Time left until the key works: "2d 4h 12m" when a day or more, else "03:12:05".
+export function countdownLabel(ms: number): string {
+  const total: number = Math.max(0, Math.floor(ms / 1000));
+  const days: number = Math.floor(total / 86400);
+  const hours: number = Math.floor((total % 86400) / 3600);
+  const minutes: number = Math.floor((total % 3600) / 60);
+  const seconds: number = total % 60;
+  if (days > 0) {
+    return `${days}d ${hours}h ${minutes}m`;
+  }
+  return `${two(hours)}:${two(minutes)}:${two(seconds)}`;
+}

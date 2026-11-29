@@ -8,7 +8,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BackendConfig } from '../common/BackendConfig';
 import { TripApi } from '../common/TripApi';
 import { ConfigOption, LiveViewData, TripState } from '../common/Types';
-import { formatMoney, parsePrice, PriceValue, rentalDays, SHOWCASE_PHOTO } from '../components/Theme';
+import { formatMoney, parsePrice, PriceValue, rentalDays, SHOWCASE_PHOTO, tripTime } from '../components/Theme';
 import { CalendarService } from '../services/CalendarService';
 import { PermissionService } from '../services/PermissionService';
 import { LiveViewService } from './LiveViewService';
@@ -29,6 +29,9 @@ const KEY_SEARCH_ERROR = 'search_error';
 // as the app) and the SIMULATED key state (the backend never changes digital_key.locked).
 const KEY_LAST_TRIP = 'last_trip';
 const KEY_KEY_LOCKED = 'key_locked';
+// DEMO: session whose pickup time was skipped from the app's ⋯ menu (its key works right away).
+const KEY_PICKUP_SKIPPED = 'pickup_skipped_session';
+const DAY_MS = 86400000;
 
 // One Tap search states shown on the widget.
 export const SEARCH_IDLE = 'idle';
@@ -65,6 +68,10 @@ export class WidgetView {
   priceDay: string = '';
   priceTotal: string = '';
   keyLocked: boolean = true;
+  // The digital key works from keyFromMs (epoch ms; 0 = now). keyWaitLabel is set while that is
+  // more than a day away ("Unlocks in 2d 4h"); under a day the widget shows a live countdown.
+  keyFromMs: number = 0;
+  keyWaitLabel: string = '';
   pickupSummary: string = '';
   pickupAt: string = '';
   returnAt: string = '';
@@ -107,6 +114,8 @@ function copyView(src: WidgetView, dst: WidgetView): void {
   dst.priceDay = src.priceDay ?? '';
   dst.priceTotal = src.priceTotal ?? '';
   dst.keyLocked = src.keyLocked ?? true;
+  dst.keyFromMs = src.keyFromMs ?? 0;
+  dst.keyWaitLabel = src.keyWaitLabel ?? '';
   dst.pickupSummary = src.pickupSummary ?? '';
   dst.pickupAt = src.pickupAt ?? '';
   dst.returnAt = src.returnAt ?? '';
@@ -265,6 +274,7 @@ export class WidgetController {
     }
     if (trip.session_id !== TripSessionStore.getString(ctx, KEY_SESSION_ID, '')) {
       TripSessionStore.write(ctx, KEY_KEY_LOCKED, true);
+      TripSessionStore.write(ctx, KEY_PICKUP_SKIPPED, '');
     }
     WidgetController.rememberTrip(ctx, trip);
     TripSessionStore.write(ctx, KEY_SEARCH_STATE, SEARCH_FOUND);
@@ -278,6 +288,7 @@ export class WidgetController {
     TripSessionStore.write(ctx, KEY_SEARCH_ERROR, '');
     TripSessionStore.write(ctx, KEY_LAST_TRIP, '');
     TripSessionStore.write(ctx, KEY_KEY_LOCKED, true);
+    TripSessionStore.write(ctx, KEY_PICKUP_SKIPPED, '');
     TripSessionStore.setSessionId(ctx, '');
     await WidgetController.pushAll(ctx, new WidgetView());
   }
@@ -310,6 +321,27 @@ export class WidgetController {
     await WidgetController.pushAll(ctx, WidgetController.cachedView(ctx), false);
   }
 
+  // When the digital key starts to work (epoch ms): the pickup time, or 0 (now) if the pickup
+  // time is unknown or was skipped for this session in the demo menu.
+  static keyFromMs(ctx: common.Context, sessionId: string, pickupAt: string): number {
+    if (sessionId.length > 0 && TripSessionStore.getString(ctx, KEY_PICKUP_SKIPPED, '') === sessionId) {
+      return 0;
+    }
+    const pickup: Date | null = tripTime(pickupAt);
+    return pickup === null ? 0 : pickup.getTime();
+  }
+
+  // DEMO (app ⋯ menu): pretend the pickup time has come, so the key works now in app and widget.
+  static async skipToPickup(ctx: common.Context, sessionId: string): Promise<void> {
+    TripSessionStore.write(ctx, KEY_PICKUP_SKIPPED, sessionId);
+    await WidgetController.pushAll(ctx, WidgetController.cachedView(ctx), false);
+  }
+
+  private static keyUsableNow(ctx: common.Context): boolean {
+    const trip: TripState | null = WidgetController.lastTrip(ctx);
+    return trip === null || WidgetController.keyFromMs(ctx, trip.session_id, trip.pickup_at) <= Date.now();
+  }
+
   private static rememberTrip(ctx: common.Context, trip: TripState): void {
     TripSessionStore.setSessionId(ctx, trip.session_id);
     TripSessionStore.write(ctx, KEY_LAST_TRIP, JSON.stringify(trip));
@@ -322,6 +354,11 @@ export class WidgetController {
       return;
     }
     if (action === ACTION_LOCK) {
+      // Before pickup the key does not work yet: just redraw (the widget shows the countdown).
+      if (!WidgetController.keyUsableNow(ctx)) {
+        await WidgetController.pushAll(ctx, WidgetController.cachedView(ctx), false);
+        return;
+      }
       await WidgetController.setKeyLocked(ctx, !WidgetController.isKeyLocked(ctx));
       return;
     }
@@ -733,6 +770,10 @@ export class WidgetController {
   private static decorate(ctx: common.Context, view: WidgetView): void {
     view.searchState = WidgetController.searchState(ctx);
     view.keyLocked = WidgetController.isKeyLocked(ctx);
+    view.keyFromMs = view.hasTrip ? WidgetController.keyFromMs(ctx, view.sessionId, view.pickupAt) : 0;
+    const waitMs: number = view.keyFromMs - Date.now();
+    view.keyWaitLabel = waitMs > DAY_MS
+      ? `Unlocks in ${Math.floor(waitMs / DAY_MS)}d ${Math.floor((waitMs % DAY_MS) / 3600000)}h` : '';
     if (view.searchState === SEARCH_ERROR) {
       view.message = TripSessionStore.getString(ctx, KEY_SEARCH_ERROR, '');
     }

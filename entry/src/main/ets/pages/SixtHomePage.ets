@@ -46,9 +46,11 @@ import {
   STUDIO_STOPS_FLOOR,
   STUDIO_STOPS_MID,
   STUDIO_STOPS_TOP,
+  countdownLabel,
   formatMoney,
   formatPriceLabel,
   parsePrice,
+  prettyTripTime,
   rentalDays
 } from '../components/Theme';
 import { CalendarService } from '../services/CalendarService';
@@ -171,6 +173,13 @@ struct SixtHomePage {
   @State showOptions: boolean = false;
   @State optionBusyId: string = ''; // option being changed ('' = none)
   @State optionsNote: string = '';
+  // Booking confirmation screen (shown once right after "Book now") and the pickup countdown clock.
+  @State showBookingDone: boolean = false;
+  @State calendarAdded: boolean = false;
+  @State nowMs: number = Date.now();
+  // When the digital key starts to work (shared with the widgets, see WidgetController.keyFromMs).
+  @State keyFromMs: number = 0;
+  private clockTimer: number = -1;
   @State photosRead: number = 0;
   @State activeProfileId: string = ''; // loaded test profile ('' = none)
   @State backendUrl: string = '';
@@ -191,6 +200,13 @@ struct SixtHomePage {
     this.photosRead = MediaVisionService.picked().length;
     this.activeProfileId = TripProfileService.activeId(this.ctx());
 
+    // Ticks the "Unlocks in …" countdown while a trip is booked.
+    this.clockTimer = setInterval(() => {
+      if (this.activeTrip !== null && this.activeTrip.status === 'confirmed') {
+        this.nowMs = Date.now();
+      }
+    }, 1000);
+
     const launchSession: string = AppStorage.get<string>(KEY_WIDGET_SESSION) ?? '';
     if (launchSession.length > 0 && launchSession !== 'mock-session') {
       this.lastHandledLaunchSeq = this.widgetLaunchSeq;
@@ -204,6 +220,10 @@ struct SixtHomePage {
   }
 
   aboutToDisappear(): void {
+    if (this.clockTimer !== -1) {
+      clearInterval(this.clockTimer);
+      this.clockTimer = -1;
+    }
     this.stopSharedPoll();
     VoiceCoPilotService.stopListening();
     VoiceCoPilotService.stopSpeaking();
@@ -335,6 +355,7 @@ struct SixtHomePage {
       this.carImageFailed = false;
     }
     this.activeTrip = trip;
+    this.keyFromMs = WidgetController.keyFromMs(this.ctx(), trip.session_id, trip.pickup_at);
     this.cancelArmed = false;
     this.cancelFeePreview = '';
     this.quietNote = '';
@@ -449,12 +470,17 @@ struct SixtHomePage {
     this.quietNote = '';
     try {
       const confirmed: TripState = await client.confirm(sessionId);
+      this.calendarAdded = false;
       if (confirmed.calendar_writeback.title.length > 0) {
-        CalendarService.writeRentalEvent(confirmed.calendar_writeback, this.ctx()).catch((err: Error) => {
+        CalendarService.writeRentalEvent(confirmed.calendar_writeback, this.ctx()).then((ok: boolean) => {
+          this.calendarAdded = ok;
+        }).catch((err: Error) => {
           p2Warn(TAG, `Calendar writeback warning: ${err.message}`);
         });
       }
       await this.applyTrip(confirmed, true, true);
+      this.nowMs = Date.now();
+      this.showBookingDone = true;
       p2Info(TAG, `booked reservation=${confirmed.reservation_id}`);
     } catch (err) {
       this.quietNote = `Booking failed: ${(err as Error).message}`;
@@ -602,6 +628,22 @@ struct SixtHomePage {
     if (started) {
       this.listening = true;
     }
+  }
+
+  // Milliseconds until pickup (> 0 = the digital key does not work yet).
+  private msUntilPickup(): number {
+    return this.activeTrip === null ? 0 : Math.max(0, this.keyFromMs - this.nowMs);
+  }
+
+  // DEMO: pretend the pickup time has come, so the key works now (app and widgets).
+  private async skipToPickup(): Promise<void> {
+    if (this.activeTrip === null) {
+      return;
+    }
+    await WidgetController.skipToPickup(this.ctx(), this.activeTrip.session_id);
+    this.keyFromMs = 0;
+    this.quietNote = 'Demo: skipped to pickup time';
+    this.showMenu = false;
   }
 
   private toggleKeyLock(): void {
@@ -780,6 +822,10 @@ struct SixtHomePage {
 
       if (this.showOptions && this.activeTrip !== null && this.activeTrip.status !== 'cancelled') {
         this.tripOptionsOverlay()
+      }
+
+      if (this.showBookingDone && this.activeTrip !== null && this.activeTrip.status === 'confirmed') {
+        this.bookingConfirmedOverlay()
       }
 
       if (this.showMenu) {
@@ -1036,6 +1082,10 @@ struct SixtHomePage {
     .backgroundColor(COLOR_CHIP)
   }
 
+  private protectionList(): ConfigOption[] {
+    return this.activeTrip !== null ? this.activeTrip.protections : [];
+  }
+
   // Icon-only chip for one chosen option (protection, mileage plan or add-on).
   @Builder
   optionIcon(icon: Resource) {
@@ -1058,8 +1108,8 @@ struct SixtHomePage {
     if (this.activeTrip !== null && (this.activeTrip.protections.length > 0 ||
       this.activeTrip.mileage_plans.length > 0 || this.activeTrip.addons.length > 0)) {
       Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
-        ForEach(this.activeTrip.protections.filter((o: ConfigOption) => o.selected), (_o: ConfigOption) => {
-          this.optionIcon(protectionSymbol())
+        ForEach(this.activeTrip.protections.filter((o: ConfigOption) => o.selected), (o: ConfigOption) => {
+          this.optionIcon(protectionSymbol(o, this.protectionList()))
         }, (o: ConfigOption) => `p-${o.id}`)
         ForEach(this.activeTrip.mileage_plans.filter((o: ConfigOption) => o.selected), (_o: ConfigOption) => {
           this.optionIcon(mileageSymbol())
@@ -1241,17 +1291,101 @@ struct SixtHomePage {
     .alignItems(HorizontalAlign.Center)
   }
 
+  @Builder
+  bookingDetailRow(label: string, value: string) {
+    Row({ space: 12 }) {
+      Text(label)
+        .fontSize(13)
+        .fontColor(COLOR_MUTED)
+        .width(64)
+      Text(value)
+        .fontSize(14)
+        .fontColor(COLOR_TEXT_PRIMARY)
+        .layoutWeight(1)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Top)
+  }
+
+  // Shown once right after "Book now": what was booked, then Done leads to the booked screen.
+  @Builder
+  bookingConfirmedOverlay() {
+    if (this.activeTrip !== null) {
+      Column({ space: 14 }) {
+        Blank()
+        SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+          .fontSize(64)
+          .fontColor([COLOR_GREEN])
+        Text('Booking confirmed')
+          .fontSize(24)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(COLOR_TEXT_PRIMARY)
+        if (this.activeTrip.reservation_id.length > 0) {
+          Text(`Reservation ${this.activeTrip.reservation_id}`)
+            .fontSize(14)
+            .fontColor(COLOR_TEXT_SECONDARY)
+        }
+        Column({ space: 10 }) {
+          this.bookingDetailRow('Car', this.activeTrip.vehicle.title)
+          this.bookingDetailRow('Pickup',
+            `${this.activeTrip.pickup_station} · ${prettyTripTime(this.activeTrip.pickup_at)}`)
+          this.bookingDetailRow('Return', prettyTripTime(this.activeTrip.return_at))
+          this.bookingDetailRow('Total', this.totalLabel())
+        }
+        .width('100%')
+        .padding(16)
+        .backgroundColor(COLOR_ELEVATED)
+        .borderRadius(16)
+        .margin({ top: 8 })
+        if (this.calendarAdded) {
+          Row({ space: 6 }) {
+            SymbolGlyph($r('sys.symbol.calendar_badge_checkmark'))
+              .fontSize(16)
+              .fontColor([COLOR_TEXT_SECONDARY])
+            Text('Added to your calendar')
+              .fontSize(13)
+              .fontColor(COLOR_TEXT_SECONDARY)
+          }
+        }
+        Text('Your digital key unlocks the car at pickup time.')
+          .fontSize(13)
+          .fontColor(COLOR_MUTED)
+          .textAlign(TextAlign.Center)
+        Blank()
+        Button('Done', { type: ButtonType.Capsule })
+          .ctaStyle(true)
+          .onClick(() => {
+            this.showBookingDone = false;
+          })
+      }
+      .width('100%')
+      .height('100%')
+      .padding({ left: SPACE_GUTTER, right: SPACE_GUTTER, top: 24, bottom: 28 })
+      .alignItems(HorizontalAlign.Center)
+      .backgroundColor(COLOR_SURFACE)
+    }
+  }
+
   // State 3 — Booked (Drive Away / Digital Key)
   @Builder
   bookedStage() {
     Column({ space: 16 }) {
       this.carCard()
-      Button(this.keyLocked ? 'Unlock' : 'Lock', { type: ButtonType.Capsule })
-        .ctaStyle(this.keyLocked)
-        .enabled(!this.busy)
-        .onClick(() => {
-          this.toggleKeyLock();
-        })
+      // The digital key only works from the pickup time on; until then the button counts down.
+      if (this.msUntilPickup() > 0) {
+        Button(`Unlocks in ${countdownLabel(this.msUntilPickup())}`, { type: ButtonType.Capsule })
+          .ctaStyle(false)
+          .enabled(false)
+      } else {
+        Button(this.keyLocked ? 'Unlock' : 'Lock', { type: ButtonType.Capsule })
+          .ctaStyle(this.keyLocked)
+          .enabled(!this.busy)
+          .onClick(() => {
+            this.toggleKeyLock();
+          })
+      }
       Row({ space: 16 }) {
         Text('Share key')
           .fontSize(TYPE_CAPTION + 1)
@@ -1270,7 +1404,9 @@ struct SixtHomePage {
           })
       }
       .justifyContent(FlexAlign.Center)
-      Text(this.quietNote.length > 0 ? this.quietNote : 'Simulated key')
+      Text(this.quietNote.length > 0 ? this.quietNote
+        : (this.msUntilPickup() > 0 && this.activeTrip !== null
+          ? `Simulated key · works from ${prettyTripTime(this.activeTrip.pickup_at)}` : 'Simulated key'))
         .quietStyle(false)
     }
     .width('100%')
@@ -1387,7 +1523,8 @@ struct SixtHomePage {
   @Builder
   optionRow(kind: string, opt: ConfigOption) {
     Row({ space: 12 }) {
-      SymbolGlyph(kind === 'protection' ? protectionSymbol() : (kind === 'mileage' ? mileageSymbol() : addonSymbol(opt)))
+      SymbolGlyph(kind === 'protection' ? protectionSymbol(opt, this.protectionList())
+        : (kind === 'mileage' ? mileageSymbol() : addonSymbol(opt)))
         .fontSize(20)
         .fontColor([opt.selected ? COLOR_ORANGE : COLOR_TEXT_SECONDARY])
       Column({ space: 2 }) {
@@ -1605,6 +1742,11 @@ struct SixtHomePage {
                 })
                 this.menuButton('Simulate Weather Alert', false, () => {
                   this.triggerSimulatedHeal('weather_alert', 'Heavy snowfall (-7°C) at St. Anton');
+                })
+              }
+              if (this.activeTrip !== null && this.activeTrip.status === 'confirmed' && this.msUntilPickup() > 0) {
+                this.menuButton('Demo: skip to pickup time', false, () => {
+                  this.skipToPickup();
                 })
               }
               this.menuButton('Start over (clear screen)', false, () => {
