@@ -16,7 +16,8 @@ import {
 } from '../main/ets/common/Types';
 import { LocalNeedsService, NEEDS_SOURCE_RULES, TripNeeds } from '../main/ets/services/LocalNeedsService';
 import { PrivacyFirewall } from '../main/ets/services/PrivacyFirewall';
-import { extractFlightCode, TripWatchConfig, TripWatchService } from '../main/ets/services/TripWatchService';
+import { extractFlightCode, TripWatchConfig, TripWatchService, WatchCheckReport } from '../main/ets/services/TripWatchService';
+import { ERR_LIVE_VIEW_NOT_EXIST, LiveViewService } from '../main/ets/widgets/LiveViewService';
 import { WidgetController, WidgetView } from '../main/ets/widgets/WidgetController';
 
 // Local Hypium unit tests (entry/src/test/LocalUnit.test.ets).
@@ -326,6 +327,56 @@ export default function localUnitTest(): void {
       expect(Number.isNaN(emptyCfg.destinationLat)).assertTrue();
       expect(Number.isNaN(emptyCfg.destinationLon)).assertTrue();
     });
+
+    it('preserves lastEmittedSignature across same-session startWatching re-apply with NaN coords', 0, async () => {
+      let count1: number = 0;
+      let count2: number = 0;
+      const listener1 = (_req: HealRequest, _rep: WatchCheckReport): void => {
+        count1 += 1;
+      };
+      const listener2 = (_req: HealRequest, _rep: WatchCheckReport): void => {
+        count2 += 1;
+      };
+      const cfg1: TripWatchConfig = TripWatchService.configFromTrip(buildSampleTrip('live_sixt_stage', true));
+      const cfg1Clone: TripWatchConfig = TripWatchService.configFromTrip(buildSampleTrip('live_sixt_stage', true));
+      const cfg1Updated: TripWatchConfig = TripWatchService.configFromTrip(buildSampleTrip('live_sixt_stage', true));
+      cfg1Updated.baselineIsWinter = false;
+      const cfg2Trip: TripState = buildSampleTrip('live_sixt_stage', true);
+      cfg2Trip.session_id = 'sess-alpine-002';
+      const cfg2: TripWatchConfig = TripWatchService.configFromTrip(cfg2Trip);
+
+      const req1: HealRequest = PrivacyFirewall.buildHealRequest('sess-alpine-001', 'weather_alert', 'Snowfall');
+      const req1Updated: HealRequest = PrivacyFirewall.buildHealRequest('sess-alpine-001', 'flight_delay', 'LH123 +40m');
+      const req2: HealRequest = PrivacyFirewall.buildHealRequest('sess-alpine-002', 'weather_alert', 'Snowfall');
+      const report: WatchCheckReport = new WatchCheckReport();
+
+      try {
+        await TripWatchService.startWatching(cfg1, listener1);
+        expect(TripWatchService.emitHealIfNew(req1, report)).assertTrue();
+        expect(count1).assertEqual(1);
+        expect(TripWatchService.emitHealIfNew(req1, report)).assertFalse();
+        expect(count1).assertEqual(1);
+
+        // Same session + NaN coords fast-path preserves signature and updates listener.
+        await TripWatchService.startWatching(cfg1Clone, listener2);
+        expect(TripWatchService.emitHealIfNew(req1, report)).assertFalse();
+        expect(count2).assertEqual(0);
+        expect(TripWatchService.emitHealIfNew(req1Updated, report)).assertTrue();
+        expect(count2).assertEqual(1);
+
+        // Same session + changed config preserves signature too.
+        await TripWatchService.startWatching(cfg1Updated, listener2);
+        expect(TripWatchService.emitHealIfNew(req1Updated, report)).assertFalse();
+        expect(count2).assertEqual(1);
+
+        // New session clears lastEmittedSignature so alerts can fire for the new trip.
+        await TripWatchService.startWatching(cfg2, listener2);
+        expect(TripWatchService.emitHealIfNew(req2, report)).assertTrue();
+        expect(count2).assertEqual(2);
+      } finally {
+        TripWatchService.stopWatching(false);
+      }
+    });
   });
 
   describe('WidgetController.fromTrip', () => {
@@ -360,6 +411,48 @@ export default function localUnitTest(): void {
       expect(view.bayHint).assertEqual('');
       expect(view.upgradeHint).assertEqual('');
       expect(view.isMock).assertFalse();
+    });
+
+    it('cleanViewCopy clones without mutating source and clears transient image fields', 0, () => {
+      const src: WidgetView = WidgetController.fromTrip(buildSampleTrip('live_sixt_stage', true));
+      src.busy = true;
+      src.agentStage = 'Asking SIXT...';
+      const srcImages: Record<string, number> = {};
+      srcImages['car_123'] = 42;
+      src.formImages = srcImages;
+
+      const clean: WidgetView = WidgetController.cleanViewCopy(src);
+      expect(clean.sessionId).assertEqual('sess-alpine-001');
+      expect(clean.carTitle).assertEqual('BMW X3 xDrive');
+      expect(clean.busy).assertTrue();
+      expect(clean.agentStage).assertEqual('Asking SIXT...');
+      expect(clean.isMock).assertFalse();
+      expect(clean.imgName).assertEqual('');
+      expect(Object.keys(clean.formImages).length).assertEqual(0);
+
+      clean.imgName = 'car_999';
+      clean.formImages['car_999'] = 7;
+      clean.message = 'Offline';
+      expect(src.imgName).assertEqual('https://example.invalid/bmw-x3.png');
+      expect(src.formImages['car_123']).assertEqual(42);
+      expect(src.message).assertEqual('');
+
+      const parsed: WidgetView = JSON.parse(JSON.stringify(clean)) as WidgetView;
+      const roundTripped: WidgetView = WidgetController.cleanViewCopy(parsed);
+      expect(roundTripped.sessionId).assertEqual('sess-alpine-001');
+      expect(roundTripped.carTitle).assertEqual('BMW X3 xDrive');
+      expect(roundTripped.imgName).assertEqual('');
+      expect(Object.keys(roundTripped.formImages).length).assertEqual(0);
+    });
+  });
+
+  describe('LiveViewService error classification', () => {
+    it('identifies ERR_LIVE_VIEW_NOT_EXIST (1003500009) accurately', 0, () => {
+      expect(ERR_LIVE_VIEW_NOT_EXIST).assertEqual(1003500009);
+      expect(LiveViewService.isNotExistError(1003500009)).assertTrue();
+      expect(LiveViewService.isNotExistError(1003500006)).assertFalse();
+      expect(LiveViewService.isNotExistError(1003500011)).assertFalse();
+      expect(LiveViewService.isNotExistError(0)).assertFalse();
     });
   });
 }
